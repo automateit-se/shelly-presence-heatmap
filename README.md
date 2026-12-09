@@ -18,7 +18,6 @@ two messages. This script is a simple way to try it.
   single visits.
 - Every hour (`SHAPE_S`, and 10 s after a start) publishes the area's shape: the grid, the cell size, the sensor's place and the
   enabled zones (`PresenceZone` 200 …) with their names, colours and cells.
-
 - With an API key, makes its own device and two functions in IoT Open the first time, and takes its settings (how
   often it publishes, among others) from the device's metadata: change them there and the script follows at once.
 
