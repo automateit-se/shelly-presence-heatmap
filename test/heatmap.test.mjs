@@ -1,0 +1,144 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { device } from './sim.mjs';
+
+const cellsOf = (m) => JSON.parse(m.payload.msg);
+const last = (d, sub) => d.sent.filter((m) => m.topic.endsWith('/' + sub)).at(-1);
+
+test('time per cell from live tracking, published every 5 minutes', () => {
+  const d = device();
+  // one person still at x 0.2 m, y 1.2 m (column 8, row 2) for 10 s, a position every second
+  for (let i = 0; i <= 10; i++) {
+    d.track([{ id: 1, x: 0.2, y: 1.2, z: 0 }]);
+    d.advance(1);
+  }
+  // two people for 3 s: one at the far left edge (column 0), one at the far right (column 15), row 15
+  for (let i = 0; i <= 3; i++) {
+    d.track([{ x: -3.9, y: 7.9 }, { x: 3.9, y: 7.6 }]);
+    d.advance(1);
+  }
+  d.advance(300);
+  const m = last(d, 'cells');
+  assert.equal(m.topic, '9999/obj/shelly/presence/cells');
+  const c = cellsOf(m);
+  assert.deepEqual(c.g, [16, 16]);
+  // the time since the previous position goes to each current one: 10 s in cell 2 × 16 + 8, then 4 s for each of the
+  // two (the first of their events takes the 1 s step from the single person's last one)
+  assert.equal(c.c[String(2 * 16 + 8)], 10);
+  assert.equal(c.c[String(15 * 16 + 0)], 4);
+  assert.equal(c.c[String(15 * 16 + 15)], 4);
+  assert.equal(m.payload.value, 18);
+  assert.equal(m.qos, 1);
+  assert.equal(m.retain, false);
+  // the next period starts from zero
+  d.advance(300);
+  assert.deepEqual(cellsOf(last(d, 'cells')).c, {});
+  assert.equal(last(d, 'cells').payload.value, 0);
+});
+
+test('a long gap counts at most 5 s; no_track ends a stay', () => {
+  const d = device();
+  d.track([{ x: 0.1, y: 0.1 }]);
+  d.advance(60); // one minute without events: at most 5 s
+  d.track([{ x: 0.1, y: 0.1 }]);
+  d.advance(2);
+  d.noTrack();
+  d.advance(30);
+  d.track([{ x: 0.1, y: 0.1 }]); // first position after no_track: nothing counted
+  d.advance(300);
+  assert.equal(last(d, 'cells').payload.value, 5);
+});
+
+test('positions outside the grid are not counted', () => {
+  const d = device();
+  d.track([{ x: 0, y: 0.5 }]);
+  d.advance(1);
+  d.track([{ x: 4.2, y: 1 }, { x: 0, y: 8.1 }, { x: -4.01, y: 1 }, { x: 0, y: -0.1 }, { x: 0, y: 0.5 }]);
+  d.advance(300);
+  assert.equal(last(d, 'cells').payload.value, 1);
+});
+
+test('without MQTT the sums are kept for the next period', () => {
+  const d = device({ connected: false });
+  d.track([{ x: 1, y: 1 }]);
+  d.advance(4);
+  d.track([{ x: 1, y: 1 }]);
+  d.advance(300);
+  assert.equal(d.sent.length, 0);
+  d.connected = true;
+  d.advance(300);
+  assert.equal(last(d, 'cells').payload.value, 4);
+});
+
+test('the shape: grid, sensor and the enabled zones with their cells and colours', () => {
+  const d = device({
+    zones: {
+      200: { id: 200, name: 'Rum', enable: true, color: [255, 255, 255], area: [[-8, 16, 8, 0]] },
+      201: { id: 201, name: 'Ö', enable: true, color: [245, 196, 0], area: [[-3, 7, 1, 11], [1, 8, 2, 9]] },
+      202: { id: 202, name: 'Avstängd', enable: false, color: [0, 0, 255], area: [[0, 0, 1, 1]] },
+      203: { id: 203, name: null, color: [1, 2, 3], area: [[0, 0, 1, 1]] },
+    },
+  });
+  d.advance(11);
+  const m = last(d, 'shape');
+  assert.equal(m.topic, '9999/obj/shelly/presence/shape');
+  const s = JSON.parse(m.payload.msg);
+  assert.deepEqual(s.g, [16, 16]);
+  assert.equal(s.cell, 0.5);
+  assert.equal(s.unit, 's');
+  assert.deepEqual(s.origin, [8, 0]);
+  assert.deepEqual(s.zones, [
+    { name: 'Rum', color: '#ffffff', rects: [[0, 16, 16, 0]] },
+    { name: 'Ö', color: '#f5c400', rects: [[5, 7, 9, 11], [9, 8, 10, 9]] },
+    { name: 'Zon 203', color: '#010203', rects: [[8, 0, 9, 1]] },
+  ]);
+  assert.equal(m.payload.value, 3);
+  // and again every hour
+  d.advance(3600);
+  assert.equal(d.sent.filter((x) => x.topic.endsWith('/shape')).length, 2);
+});
+
+test('live tracking is asked for at once and kept going', () => {
+  const d = device();
+  assert.equal(d.calls.filter((c) => c === 'Presence.LiveTrack').length, 1);
+  d.advance(120);
+  assert.equal(d.calls.filter((c) => c === 'Presence.LiveTrack').length, 3);
+});
+
+test('without an MQTT prefix it says so and sends nothing', () => {
+  const d = device({ prefix: '' });
+  assert.ok(d.printed.some((s) => s.includes('MQTT prefix')));
+  d.track([{ x: 0, y: 1 }]);
+  d.advance(1);
+  d.track([{ x: 0, y: 1 }]);
+  d.advance(400);
+  assert.equal(d.sent.length, 0);
+});
+
+test('settings from the KVS: known keys of the right type', () => {
+  const d = device({ kvs: JSON.stringify({ PERIOD_S: 60, SHAPE_S: 600, MAX_GAP_S: 'x', COLS: -1, NEW: 1 }) });
+  d.track([{ x: 0, y: 1 }]);
+  d.advance(2);
+  d.track([{ x: 0, y: 1 }]);
+  d.advance(60);
+  // published after a minute, not five
+  assert.equal(last(d, 'cells').payload.value, 2);
+  // the shape after 10 s, then every 10 minutes
+  d.advance(1200);
+  assert.equal(d.sent.filter((x) => x.topic.endsWith('/shape')).length, 3);
+  // the grid is still 16 wide (COLS -1 was refused)
+  assert.deepEqual(JSON.parse(last(d, 'cells').payload.msg).g, [16, 16]);
+});
+
+test('a KVS value stored as an object, and one that is not JSON', () => {
+  const a = device({ kvs: { PERIOD_S: 30 } });
+  a.track([{ x: 0, y: 1 }]);
+  a.advance(1);
+  a.track([{ x: 0, y: 1 }]);
+  a.advance(30);
+  assert.equal(last(a, 'cells').payload.value, 1);
+  const b = device({ kvs: '{nope' });
+  assert.ok(b.printed.some((s) => s.includes('not JSON')));
+  b.advance(300);
+  assert.ok(last(b, 'cells'));
+});
