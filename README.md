@@ -19,6 +19,9 @@ two messages. This script is a simple way to try it.
 - Every hour (`SHAPE_S`, and 10 s after a start) publishes the area's shape: the grid, the cell size, the sensor's place and the
   enabled zones (`PresenceZone` 200 …) with their names, colours and cells.
 
+- With an API key, makes its own device and two functions in IoT Open the first time, and takes its settings (how
+  often it publishes, among others) from the device's metadata: change them there and the script follows at once.
+
 The grid is the one in the Shelly app: 16 × 16 cells of 0.5 m (8 × 8 m), the sensor in the middle of the top edge.
 
 ## Messages
@@ -37,8 +40,10 @@ the dashboard's README (*heatmap*).
 
 ## Set up
 
-**1. An API key.** IoT Open takes the API key as both user and password for MQTT. Use a key of an IoT Open user
-that only has the one installation: the key is stored on the device.
+**1. An API key.** IoT Open takes the API key as both user and password for MQTT, and the script uses it for IoT
+Open's REST API too, to make its device and functions and read its settings. Use a key of an IoT Open user that only
+has the one installation, with the right to create and change devices and functions in it: the key is stored on the
+device.
 
 **2. MQTT on the device** (its web page, *Settings → MQTT*):
 
@@ -58,37 +63,57 @@ it uses the device's local API, not MQTT.
 **3. Protect the device** with a password (*Settings → Authentication*), so the API key cannot be read from the
 local network. Give the password to Home Assistant's Shelly integration too.
 
-**4. The script** (*Scripts → Create script*): name it e.g. `heatmap`, paste [heatmap.js](heatmap.js), save, start
-it and turn on *Run on startup*. With `DEBUG` on (see *Settings*) its log shows a line per publish.
+**4. The API key for the script**, in the device's KVS (the script cannot read the MQTT password):
 
-**5. In IoT Open**, make two functions on the device (or any device): one with `topic_read`
-`obj/shelly/presence/cells` (e.g. type `heatmap`, `unit` `s`), one with `obj/shelly/presence/shape` (e.g. type
-`heatmap_shape`, `visible` `false`). On the dashboard, give the first one the widget *Värmekarta*; it finds the
-shape on the same device by itself.
+```
+curl --digest -u admin:<device password> -X POST -d '{"id":1,"method":"KVS.Set","params":{"key":"heatmap.key","value":"<API key>"}}' http://<device>/rpc
+```
+
+**5. The script** (*Scripts → Create script*): name it e.g. `heatmap`, paste [heatmap.js](heatmap.js), save, start
+it and turn on *Run on startup*. The first time it makes, in the installation whose client id begins the MQTT prefix:
+
+- a device *Värmekarta &lt;device name&gt;* (type `heatmap`, `heatmap.source` = the Shelly's id) with the settings
+  as metadata, and
+- two functions on it: *Vistelse per ruta &lt;device name&gt;* (`<prefix>/cells`, type `heatmap`, with the dashboard
+  widget *Värmekarta*) and *Ytans form &lt;device name&gt;* (`<prefix>/shape`, type `heatmap_shape`, hidden).
+
+Its log says what it made. The device's id is kept in the KVS (`heatmap.device`); the functions are found again by
+their topics, so a function removed in IoT Open is made again at the next start.
 
 ## Settings
 
-| Setting | Default | |
-|---|---|---|
-| `PERIOD_S` | 300 | how often the sums are published (seconds) |
-| `SHAPE_S` | 3600 | how often the shape is published again (seconds) |
-| `MAX_GAP_S` | 5 | the longest time one position counts |
-| `LIVE_TRACK_S` | 50 | how often live tracking is asked to keep going |
-| `COLS`, `ROWS`, `CELL_M`, `X_MIN` | 16, 16, 0.5, -8 | the grid; `X_MIN` is its left edge in cells from the sensor |
-| `DEBUG` | false | a log line per publish |
+| Metadata on the device | Setting | Default | |
+|---|---|---|---|
+| `heatmap.period_s` | `PERIOD_S` | 300 | how often the sums are published (seconds) |
+| `heatmap.shape_s` | `SHAPE_S` | 3600 | how often the shape is published again (seconds) |
+| `heatmap.max_gap_s` | `MAX_GAP_S` | 5 | the longest time one position counts |
+| `heatmap.x_min` | `X_MIN` | -8 | the grid's left edge in cells from the sensor |
+| `heatmap.debug` | `DEBUG` | false | a log line per publish (`true` or `false`) |
+| | `LIVE_TRACK_S` | 50 | how often live tracking is asked to keep going |
+| | `COLS`, `ROWS`, `CELL_M` | 16, 16, 0.5 | the grid |
 
-Set them in the device's KVS, under the key `heatmap`, as a JSON object with the ones to change. They are then kept
-when the script is updated. For example every minute, and the shape every 15 minutes:
+**Change them on the device in IoT Open** (its metadata, in IoT Open or the dashboard). IoT Open announces a changed
+device on `<client id>/evt/devicex/updated`; the script then reads its device again (3 s after the last such event,
+since a save can change several things) and takes the new settings at once, without a restart. The event says
+nothing about which device changed, so any device change makes the script read its own; that is one small request.
+Values that are not valid (not a number, not above 0 except `heatmap.x_min`) are left as they were.
 
-```
-curl --digest -u admin:<device password> -X POST -d '{"id":1,"method":"KVS.Set","params":{"key":"heatmap","value":"{\"PERIOD_S\":60,\"SHAPE_S\":900}"}}' http://<device>/rpc
-```
+The settings in use are kept in the KVS (`heatmap`), so a start without IoT Open uses the latest ones. Without an API
+key in the KVS the script does not use IoT Open's REST API at all: the settings are then the KVS's `heatmap`, a JSON
+object (e.g. `{"PERIOD_S":60,"SHAPE_S":900}`, set like the key above and read at start), or the top of the script.
 
-and restart the script (*Scripts*, stop and start). The script reads them when it starts; unknown keys, values of the
-wrong type and numbers that are not above 0 (except `X_MIN`) are left out. They can also be changed at the top of the script.
+| KVS key | |
+|---|---|
+| `heatmap.key` | the IoT Open API key |
+| `heatmap` | the settings in use (JSON) |
+| `heatmap.device` | the id of the script's device in IoT Open |
+| `heatmap.server` | another IoT Open server, e.g. `https://lynx.example.com` (default `https://lynx.iotopen.se`) |
 
-With the sensor in a corner (*Mount position* left or right in the Shelly app) the grid may need to move: positions
-outside it are counted in the debug log.
+If IoT Open cannot be reached, the script says so in its log and goes on with the settings it has; it asks again
+when MQTT connects, since events sent while it was down are not kept.
+
+With the sensor in a corner (*Mount position* left or right in the Shelly app) the grid may need to move
+(`heatmap.x_min`): positions outside it are counted in the debug log.
 
 ## Tests
 
@@ -96,8 +121,10 @@ outside it are counted in the debug log.
 node --test test/*.test.mjs
 ```
 
-The tests run the script in a simulated device (`test/sim.mjs`): time per cell, gaps, the grid's edges, MQTT
-offline, the zones and live tracking. All ids and topics in them are made up.
+The tests run the script in a simulated device with a small simulated IoT Open (`test/sim.mjs`): time per cell,
+gaps, the grid's edges, MQTT offline, the zones, live tracking, settings from the KVS, and the device and functions
+made in IoT Open, settings read from its metadata and followed on its events, IoT Open down, a removed device, a key
+without the installation and a wrong key. All ids, keys and topics in them are made up.
 
 ## License
 
