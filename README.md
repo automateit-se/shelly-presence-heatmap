@@ -62,11 +62,20 @@ it uses the device's local API, not MQTT.
 **3. Protect the device** with a password (*Settings → Authentication*), so the API key cannot be read from the
 local network. Give the password to Home Assistant's Shelly integration too.
 
-**4. The API key for the script**, in the device's KVS (the script cannot read the MQTT password):
+**4. The API key for the script**, in the device's KVS (the script cannot read the MQTT password).
+
+The KVS (key-value store) is a small store on the Shelly device itself: named values (a key, e.g. `heatmap.key`, and
+its value) that are kept when the device restarts and when the script is updated or replaced, and that scripts can
+read. It is not shown in the device's web page; it is read and written through the device's local API (RPC), for
+example with `curl` from a computer on the same network:
 
 ```
 curl --digest -u admin:<device password> -X POST -d '{"id":1,"method":"KVS.Set","params":{"key":"heatmap.key","value":"<API key>"}}' http://<device>/rpc
 ```
+
+`<device>` is the device's IP address or host name, and `admin:<device password>` the password from step 3. To see
+what is stored: the method `KVS.GetMany` (`-d '{"id":1,"method":"KVS.GetMany"}'`); to remove a value: `KVS.Delete`
+with `{"key":"…"}`. Anyone who can reach the device's API can read the KVS, which is why step 3 matters.
 
 **5. The script** (*Scripts → Create script*): name it e.g. `heatmap`, paste [heatmap.js](heatmap.js), save, start
 it and turn on *Run on startup*. The first time it makes, in the installation whose client id begins the MQTT prefix:
