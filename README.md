@@ -66,8 +66,8 @@ local network. Give the password to Home Assistant's Shelly integration too.
 
 The KVS (key-value store) is a small store on the Shelly device itself: named values (a key, e.g. `heatmap.key`, and
 its value) that are kept when the device restarts and when the script is updated or replaced, and that scripts can
-read. It is not shown in the device's web page; it is read and written through the device's local API (RPC), for
-example with `curl` from a computer on the same network:
+read. Depending on the firmware it may not show in the device's web page, but it can always be read and written
+through the device's local API (RPC), for example with `curl` from a computer on the same network:
 
 ```
 curl --digest -u admin:<device password> -X POST -d '{"id":1,"method":"KVS.Set","params":{"key":"heatmap.key","value":"<API key>"}}' http://<device>/rpc
