@@ -9,8 +9,10 @@
 // <prefix> is the MQTT prefix set on the device (Settings → MQTT), e.g. "1234/obj/shelly/presence" for IoT Open's
 // client id 1234. Only sums leave the device: no positions, no times of single visits.
 
-// The settings below can also be set without editing the script, in the device's KVS (key "heatmap", a JSON object
-// with any of them, e.g. {"PERIOD_S": 60, "SHAPE_S": 900}); they are read when the script starts.
+// Settings: the defaults below, over them the device's KVS (key "heatmap", a JSON object, e.g. {"PERIOD_S": 60}),
+// and over those the metadata of the script's own device in IoT Open (heatmap.period_s …), read at start and again
+// when IoT Open says a device changed (evt/devicex/updated). With an API key in the KVS ("heatmap.key"), the script
+// makes that device and its two functions itself the first time.
 var CONFIG = {
   PERIOD_S: 300, // how often the sums are published
   MAX_GAP_S: 5, // a longer gap between two positions counts as this long (the person may have left)
@@ -28,6 +30,19 @@ var total = 0;
 var outside = 0; // positions outside the grid since the last publish
 var lastTs = 0; // time of the previous position, 0 = none (no one in the room)
 var prefix = '';
+var clientId = ''; // the first part of the prefix
+var base = ''; // the rest: the topics in IoT Open, e.g. obj/shelly/presence
+var key = ''; // IoT Open API key (KVS "heatmap.key"); none = KVS settings only
+var server = 'https://lynx.iotopen.se';
+var iid = 0; // installation
+var devId = 0; // the script's device in IoT Open (KVS "heatmap.device")
+var timers = {};
+var refreshing = false;
+var subscribed = false;
+var pending = null;
+
+// device metadata -> setting
+var META = { 'heatmap.period_s': 'PERIOD_S', 'heatmap.shape_s': 'SHAPE_S', 'heatmap.max_gap_s': 'MAX_GAP_S', 'heatmap.x_min': 'X_MIN', 'heatmap.debug': 'DEBUG' };
 
 function log(s) {
   if (CONFIG.DEBUG) print('heatmap: ' + s);
@@ -130,33 +145,233 @@ function keepTracking() {
   });
 }
 
-/** Settings from the device's KVS (key "heatmap") over the defaults: known keys, of the same type, numbers above 0. */
-function loadSettings(done) {
-  Shelly.call('KVS.Get', { key: 'heatmap' }, function (r, err) {
-    if (!err && r && r.value !== undefined) {
-      var o = r.value;
-      if (typeof o === 'string') {
-        try {
-          o = JSON.parse(o);
-        } catch (e) {
-          o = null;
-          print('heatmap: KVS "heatmap" is not JSON, the defaults are used');
-        }
-      }
-      var keys = Object.keys(CONFIG);
-      for (var i = 0; o && i < keys.length; i++) {
-        var k = keys[i];
-        var v = o[k];
-        if (typeof v === typeof CONFIG[k] && (typeof v !== 'number' || (k === 'X_MIN' ? true : v > 0))) CONFIG[k] = v;
-      }
+/** Sets one setting from a KVS or metadata value (a string from metadata); false when it is not valid. */
+function setValue(k, v) {
+  var cur = CONFIG[k];
+  if (typeof cur === 'boolean') {
+    if (v === true || v === 'true' || v === '1' || v === 1) v = true;
+    else if (v === false || v === 'false' || v === '0' || v === 0) v = false;
+    else return false;
+  } else if (typeof cur === 'number') {
+    v = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
+    if (typeof v !== 'number' || !isFinite(v) || (k !== 'X_MIN' && v <= 0)) return false;
+  } else return false;
+  CONFIG[k] = v;
+  return true;
+}
+
+/** Settings from the device's KVS (key "heatmap"): known keys, of the right type, numbers above 0. */
+function applyKvs(o) {
+  if (typeof o === 'string') {
+    try {
+      o = JSON.parse(o);
+    } catch (e) {
+      print('heatmap: KVS "heatmap" is not JSON, the defaults are used');
+      return;
     }
-    done();
+  }
+  var keys = Object.keys(CONFIG);
+  for (var i = 0; o && i < keys.length; i++) if (o[keys[i]] !== undefined) setValue(keys[i], o[keys[i]]);
+}
+
+function kvsGet(k, cb) {
+  Shelly.call('KVS.Get', { key: k }, function (r, err) {
+    cb(!err && r ? r.value : undefined);
   });
+}
+
+function kvsSet(k, v) {
+  Shelly.call('KVS.Set', { key: k, value: v }, function () {});
+}
+
+/** The KVS: settings, API key, server and the device id from before. */
+function loadSettings(done) {
+  kvsGet('heatmap', function (v) {
+    if (v !== undefined) applyKvs(v);
+    kvsGet('heatmap.key', function (k) {
+      key = typeof k === 'string' ? k : '';
+      kvsGet('heatmap.server', function (sv) {
+        if (typeof sv === 'string' && sv.indexOf('https://') === 0) server = sv;
+        kvsGet('heatmap.device', function (d) {
+          devId = Number(d) || 0;
+          done();
+        });
+      });
+    });
+  });
+}
+
+// ---- IoT Open REST ----------------------------------------------------------------------------------------
+
+/** cb(data) on success, cb(null, why) on failure; why "404" for a missing object. */
+function api(method, path, body, cb) {
+  var req = { method: method, url: server + '/api/v2' + path, headers: { 'X-API-Key': key, 'Content-Type': 'application/json' }, timeout: 20 };
+  if (body) req.body = JSON.stringify(body);
+  Shelly.call('HTTP.Request', req, function (r, err, msg) {
+    if (err || !r) return cb(null, 'no answer (' + msg + ')');
+    if (r.code < 200 || r.code >= 300) return cb(null, String(r.code));
+    var d = null;
+    try {
+      d = r.body ? JSON.parse(r.body) : null;
+    } catch (e) {
+      return cb(null, 'not JSON');
+    }
+    cb(d);
+  });
+}
+
+function q(s) {
+  return encodeURIComponent(s);
+}
+
+function shellyId() {
+  var info = Shelly.getDeviceInfo();
+  return info && info.id ? info.id : 'shelly';
+}
+
+function shellyName() {
+  var info = Shelly.getDeviceInfo();
+  return info && info.name ? info.name : shellyId();
+}
+
+/** The settings as device metadata (strings). */
+function settingsMeta() {
+  var m = {};
+  var ks = Object.keys(META);
+  for (var i = 0; i < ks.length; i++) m[ks[i]] = String(CONFIG[META[ks[i]]]);
+  return m;
+}
+
+/** Settings from the device's metadata; true when one changed. They are kept in the KVS for a start without IoT Open. */
+function applyMeta(meta) {
+  var changed = false;
+  var ks = Object.keys(META);
+  for (var i = 0; meta && i < ks.length; i++) {
+    var k = META[ks[i]];
+    var before = CONFIG[k];
+    if (meta[ks[i]] !== undefined && setValue(k, meta[ks[i]]) && CONFIG[k] !== before) changed = true;
+  }
+  if (changed) {
+    var o = {};
+    for (var j = 0; j < ks.length; j++) o[META[ks[j]]] = CONFIG[META[ks[j]]];
+    kvsSet('heatmap', JSON.stringify(o));
+    log('settings from IoT Open: every ' + CONFIG.PERIOD_S + ' s, shape every ' + CONFIG.SHAPE_S + ' s');
+    schedule();
+  }
+  return changed;
+}
+
+/** The two functions, made when missing (found by topic). */
+function ensureFunctions(done) {
+  var name = shellyName();
+  var want = [
+    ['cells', 'heatmap', { name: 'Vistelse per ruta ' + name, unit: 's', format: '%d s', 'dashboard.widget': 'heatmap' }],
+    ['shape', 'heatmap_shape', { name: 'Ytans form ' + name, visible: 'false' }],
+  ];
+  function next(i) {
+    if (i >= want.length) return done();
+    var topic = base + '/' + want[i][0];
+    api('GET', '/functionx/' + iid + '?topic_read=' + q(topic), null, function (list, why) {
+      if (why) return log('functions: ' + why), done();
+      if (list && list.length) return next(i + 1);
+      var meta = want[i][2];
+      meta.topic_read = topic;
+      meta.device_id = String(devId);
+      api('POST', '/functionx/' + iid, { type: want[i][1], installation_id: iid, meta: meta }, function (f, why2) {
+        print('heatmap: ' + (why2 ? 'could not make the function ' + meta.name + ': ' + why2 : 'made the function ' + meta.name));
+        next(i + 1);
+      });
+    });
+  }
+  next(0);
+}
+
+/** The device: by its id from before, else by heatmap.source, else made with the current settings. */
+function findDevice(done) {
+  function bySource() {
+    api('GET', '/devicex/' + iid + '?heatmap.source=' + q(shellyId()), null, function (list, why) {
+      if (why) return done(null, why);
+      if (list && list.length) return done(list[0]);
+      var meta = settingsMeta();
+      meta.name = 'Värmekarta ' + shellyName();
+      meta['heatmap.source'] = shellyId();
+      api('POST', '/devicex/' + iid, { type: 'heatmap', installation_id: iid, meta: meta }, function (d, why2) {
+        if (d) print('heatmap: made the device ' + meta.name + ' (' + d.id + ') in IoT Open');
+        done(d, why2);
+      });
+    });
+  }
+  if (!devId) return bySource();
+  api('GET', '/devicex/' + iid + '/' + devId, null, function (d, why) {
+    if (d) return done(d);
+    if (why === '404') return bySource();
+    done(null, why);
+  });
+}
+
+/** Reads the settings from IoT Open (making the device and functions the first time). */
+function refresh() {
+  if (!key || !clientId || refreshing) return;
+  refreshing = true;
+  function end(why) {
+    refreshing = false;
+    if (why) print('heatmap: IoT Open: ' + why + ', the settings from before are used');
+  }
+  function withInstallation() {
+    findDevice(function (d, why) {
+      if (!d) return end(why);
+      if (d.id !== devId) {
+        devId = d.id;
+        kvsSet('heatmap.device', String(devId));
+      }
+      applyMeta(d.meta);
+      ensureFunctions(function () {
+        end();
+      });
+    });
+  }
+  if (iid) return withInstallation();
+  api('GET', '/installation', null, function (list, why) {
+    if (why) return end(why);
+    for (var i = 0; list && i < list.length; i++) if (String(list[i].client_id) === clientId) iid = list[i].id;
+    if (!iid) return end('the key has no installation with client id ' + clientId);
+    withInstallation();
+  });
+}
+
+/** IoT Open says a device changed (any device, nothing more): read ours again, once the changes settle. */
+function onDeviceEvent() {
+  if (pending !== null) Timer.clear(pending);
+  pending = Timer.set(3000, false, function () {
+    pending = null;
+    refresh();
+  });
+}
+
+function onConnect() {
+  if (!subscribed && clientId) {
+    MQTT.subscribe(clientId + '/evt/devicex/updated', onDeviceEvent);
+    subscribed = true;
+  }
+  // events sent while the connection was down are not kept: read again
+  refresh();
+}
+
+/** (Re)starts the timers with the current settings. */
+function schedule() {
+  var names = Object.keys(timers);
+  for (var i = 0; i < names.length; i++) Timer.clear(timers[names[i]]);
+  timers.track = Timer.set(CONFIG.LIVE_TRACK_S * 1000, true, keepTracking);
+  timers.cells = Timer.set(CONFIG.PERIOD_S * 1000, true, publishCells);
+  timers.shape = Timer.set(CONFIG.SHAPE_S * 1000, true, publishShape);
 }
 
 function start() {
   var mqtt = Shelly.getComponentConfig('mqtt');
   prefix = mqtt && mqtt.topic_prefix ? mqtt.topic_prefix : '';
+  var cut = prefix.indexOf('/');
+  clientId = cut > 0 ? prefix.slice(0, cut) : '';
+  base = cut > 0 ? prefix.slice(cut + 1) : '';
   if (!prefix) print('heatmap: set an MQTT prefix (Settings → MQTT), e.g. <client id>/obj/shelly/presence');
   Shelly.addEventHandler(function (e) {
     if (!e || !e.info || e.info.component !== 'presence') return;
@@ -164,12 +379,12 @@ function start() {
     else if (e.info.event === 'no_track') lastTs = 0;
   });
   keepTracking();
-  Timer.set(CONFIG.LIVE_TRACK_S * 1000, true, keepTracking);
-  Timer.set(CONFIG.PERIOD_S * 1000, true, publishCells);
-  Timer.set(CONFIG.SHAPE_S * 1000, true, publishShape);
+  schedule();
   // the shape once MQTT is up after a start
   Timer.set(10000, false, publishShape);
-  log('every ' + CONFIG.PERIOD_S + ' s, shape every ' + CONFIG.SHAPE_S + ' s');
+  MQTT.setConnectHandler(onConnect);
+  if (MQTT.isConnected()) onConnect();
+  log('every ' + CONFIG.PERIOD_S + ' s, shape every ' + CONFIG.SHAPE_S + ' s' + (key ? ', settings from IoT Open' : ''));
 }
 
 loadSettings(start);
