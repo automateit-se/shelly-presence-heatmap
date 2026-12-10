@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { device, iotOpen } from './sim.mjs';
 
-const store = { 'heatmap.key': 'test-key', 'heatmap.server': 'https://lynx.example' };
+const store = { 'heatmap_key': 'test-key', 'heatmap_server': 'https://lynx.example' };
 const cellsSent = (d) => d.sent.filter((m) => m.topic.endsWith('/cells'));
 const gets = (cloud, path) => cloud.requests.filter((r) => r.startsWith('GET ' + path)).length;
 
@@ -18,11 +18,12 @@ test('the first time: makes its device with the settings, and the two functions'
     'heatmap.shape_s': '3600',
     'heatmap.max_gap_s': '5',
     'heatmap.x_min': '-8',
+    'heatmap.flip_x': 'true',
     'heatmap.debug': 'false',
     name: 'Värmekarta Testrum',
     'heatmap.source': 'presence-test01',
   });
-  assert.equal(d.kv['heatmap.device'], String(dev.id));
+  assert.equal(d.kv['heatmap_device'], String(dev.id));
   assert.deepEqual(
     cloud.functions.map((f) => [f.type, f.meta.topic_read, f.meta.device_id, f.meta.name]),
     [
@@ -39,11 +40,11 @@ test('the next start: finds its device by id and the functions by topic, makes n
   const cloud = iotOpen();
   const first = device({ store, cloud });
   const before = cloud.requests.length;
-  const d = device({ store: { ...store, 'heatmap.device': first.kv['heatmap.device'] }, cloud });
+  const d = device({ store: { ...store, 'heatmap_device': first.kv['heatmap_device'] }, cloud });
   assert.equal(cloud.devices.length, 1);
   assert.equal(cloud.functions.length, 2);
   assert.ok(cloud.requests.slice(before).every((r) => r.startsWith('GET')));
-  assert.equal(gets(cloud, `/devicex/77/${first.kv['heatmap.device']}`), 1);
+  assert.equal(gets(cloud, `/devicex/77/${first.kv['heatmap_device']}`), 1);
   assert.equal(d.printed.filter((s) => s.includes('made')).length, 0);
 });
 
@@ -62,7 +63,7 @@ test('a setting changed in IoT Open: read on the event, applied, kept in the KVS
   assert.equal(gets(cloud, '/devicex/77/'), reads);
   d.advance(1);
   assert.equal(gets(cloud, '/devicex/77/'), reads + 1);
-  assert.deepEqual(JSON.parse(d.kv.heatmap), { PERIOD_S: 60, SHAPE_S: 3600, MAX_GAP_S: 5, X_MIN: -8, DEBUG: false });
+  assert.deepEqual(JSON.parse(d.kv.heatmap), { PERIOD_S: 60, SHAPE_S: 3600, MAX_GAP_S: 5, X_MIN: -8, FLIP_X: true, DEBUG: false });
   // the sums now every minute
   d.track([{ x: 0, y: 1 }]);
   d.advance(2);
@@ -88,9 +89,9 @@ test('IoT Open cannot be reached: the KVS settings are used, and it tries again 
 
 test('its device was removed in IoT Open: found again by source, else made again', () => {
   const cloud = iotOpen();
-  const d = device({ store: { ...store, 'heatmap.device': '4242' }, cloud });
+  const d = device({ store: { ...store, 'heatmap_device': '4242' }, cloud });
   assert.equal(cloud.devices.length, 1);
-  assert.equal(d.kv['heatmap.device'], String(cloud.devices[0].id));
+  assert.equal(d.kv['heatmap_device'], String(cloud.devices[0].id));
 });
 
 test('a key without the installation of the prefix says so', () => {
@@ -102,13 +103,13 @@ test('a key without the installation of the prefix says so', () => {
 
 test('a wrong key: the answer is reported, nothing is made', () => {
   const cloud = iotOpen();
-  const d = device({ store: { ...store, 'heatmap.key': 'wrong' }, cloud });
+  const d = device({ store: { ...store, 'heatmap_key': 'wrong' }, cloud });
   assert.ok(d.printed.some((s) => s.includes('IoT Open: 401')));
   assert.equal(cloud.devices.length, 0);
 });
 
 test('without a key: no requests, KVS settings only', () => {
   const cloud = iotOpen();
-  device({ store: { 'heatmap.server': 'https://lynx.example' }, cloud });
+  device({ store: { 'heatmap_server': 'https://lynx.example' }, cloud });
   assert.equal(cloud.requests.length, 0);
 });

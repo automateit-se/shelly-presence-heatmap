@@ -74,6 +74,8 @@ export function device({ prefix = '9999/obj/shelly/presence', connected = true, 
       addEventHandler: (fn) => handlers.push(fn),
       call: (method, params, cb) => {
         calls.push(method);
+        // like firmware 2.2.0: KVS keys with dots are refused
+        if ((method === 'KVS.Get' || method === 'KVS.Set') && String(params.key).includes('.')) return cb(null, -103, "Invalid argument 'key': keys with dots are not supported!");
         if (method === 'KVS.Get') return params.key in kv ? cb({ etag: 'x', value: kv[params.key] }, 0, '') : cb(null, -114, 'not found');
         if (method === 'KVS.Set') {
           kv[params.key] = params.value;
@@ -93,10 +95,12 @@ export function device({ prefix = '9999/obj/shelly/presence', connected = true, 
     JSON,
     Math,
     Object,
-    String,
-    Number,
-    isFinite,
-    encodeURIComponent,
+    // not in Shelly's script engine (firmware 2.2.0): undefined here too, so a use of them fails the tests
+    encodeURIComponent: undefined,
+    decodeURIComponent: undefined,
+    isFinite: undefined,
+    Number: undefined,
+    String: undefined,
   };
   const src = fs.readFileSync(new URL('../heatmap.js', import.meta.url), 'utf8').replace('DEBUG: false', `DEBUG: ${debug}`);
   const sim = {

@@ -11,7 +11,7 @@
 
 // Settings: the defaults below, over them the device's KVS (key "heatmap", a JSON object, e.g. {"PERIOD_S": 60}),
 // and over those the metadata of the script's own device in IoT Open (heatmap.period_s …), read at start and again
-// when IoT Open says a device changed (evt/devicex/updated). With an API key in the KVS ("heatmap.key"), the script
+// when IoT Open says a device changed (evt/devicex/updated). With an API key in the KVS ("heatmap_key"), the script
 // makes that device and its two functions itself the first time.
 var CONFIG = {
   PERIOD_S: 300, // how often the sums are published
@@ -22,6 +22,7 @@ var CONFIG = {
   ROWS: 16,
   CELL_M: 0.5,
   X_MIN: -8, // the leftmost grid line, in cells from the sensor (-8 = 4 m to the left)
+  FLIP_X: true, // the sensor counts x the other way than its app draws it: mirror, so the map looks like the app
   DEBUG: false,
 };
 
@@ -32,17 +33,44 @@ var lastTs = 0; // time of the previous position, 0 = none (no one in the room)
 var prefix = '';
 var clientId = ''; // the first part of the prefix
 var base = ''; // the rest: the topics in IoT Open, e.g. obj/shelly/presence
-var key = ''; // IoT Open API key (KVS "heatmap.key"); none = KVS settings only
+var key = ''; // IoT Open API key (KVS "heatmap_key"); none = KVS settings only
 var server = 'https://lynx.iotopen.se';
 var iid = 0; // installation
-var devId = 0; // the script's device in IoT Open (KVS "heatmap.device")
+var devId = 0; // the script's device in IoT Open (KVS "heatmap_device")
 var timers = {};
 var refreshing = false;
 var subscribed = false;
 var pending = null;
 
 // device metadata -> setting
-var META = { 'heatmap.period_s': 'PERIOD_S', 'heatmap.shape_s': 'SHAPE_S', 'heatmap.max_gap_s': 'MAX_GAP_S', 'heatmap.x_min': 'X_MIN', 'heatmap.debug': 'DEBUG' };
+var META = { 'heatmap.period_s': 'PERIOD_S', 'heatmap.shape_s': 'SHAPE_S', 'heatmap.max_gap_s': 'MAX_GAP_S', 'heatmap.x_min': 'X_MIN', 'heatmap.flip_x': 'FLIP_X', 'heatmap.debug': 'DEBUG' };
+
+// Shelly's script engine lacks some of JavaScript's built-ins (encodeURIComponent, isFinite …): these few helpers
+// use only what it has.
+var HEX = '0123456789abcdef';
+
+/** A number from a number or a numeric string, or NaN. */
+function num(v) {
+  if (typeof v === 'number') return v;
+  if (typeof v !== 'string' || v === '' || v === ' ') return NaN;
+  return v * 1;
+}
+
+function finite(v) {
+  return typeof v === 'number' && v === v && v !== Infinity && v !== -Infinity;
+}
+
+/** A value for a URL's query: letters, digits and - _ . ~ / as they are, other ASCII as %XX. */
+function q(s) {
+  s = '' + s;
+  var out = '';
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i);
+    var ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 95 || c === 46 || c === 126 || c === 47;
+    out += ok ? s.charAt(i) : '%' + HEX.charAt((c >> 4) & 15) + HEX.charAt(c & 15);
+  }
+  return out;
+}
 
 function log(s) {
   if (CONFIG.DEBUG) print('heatmap: ' + s);
@@ -55,7 +83,7 @@ function now() {
 
 /** The cell index of a position in metres (x across, y away from the sensor), or -1 outside the grid. */
 function cellOf(x, y) {
-  var c = Math.floor(x / CONFIG.CELL_M) - CONFIG.X_MIN;
+  var c = Math.floor((CONFIG.FLIP_X ? -x : x) / CONFIG.CELL_M) - CONFIG.X_MIN;
   var r = Math.floor(y / CONFIG.CELL_M);
   if (c < 0 || c >= CONFIG.COLS || r < 0 || r >= CONFIG.ROWS) return -1;
   return r * CONFIG.COLS + c;
@@ -105,8 +133,8 @@ function hex(rgb) {
   if (!rgb || rgb.length !== 3) return '';
   var s = '#';
   for (var i = 0; i < 3; i++) {
-    var h = Math.max(0, Math.min(255, Math.round(rgb[i]))).toString(16);
-    s += h.length < 2 ? '0' + h : h;
+    var v = Math.max(0, Math.min(255, Math.round(rgb[i])));
+    s += HEX.charAt(v >> 4) + HEX.charAt(v & 15);
   }
   return s;
 }
@@ -116,7 +144,9 @@ function rectsOf(area) {
   var out = [];
   for (var i = 0; area && i < area.length; i++) {
     var a = area[i];
-    out.push([a[0] - CONFIG.X_MIN, a[1], a[2] - CONFIG.X_MIN, a[3]]);
+    var x0 = CONFIG.FLIP_X ? -a[0] : a[0];
+    var x1 = CONFIG.FLIP_X ? -a[2] : a[2];
+    out.push([x0 - CONFIG.X_MIN, a[1], x1 - CONFIG.X_MIN, a[3]]);
   }
   return out;
 }
@@ -153,8 +183,8 @@ function setValue(k, v) {
     else if (v === false || v === 'false' || v === '0' || v === 0) v = false;
     else return false;
   } else if (typeof cur === 'number') {
-    v = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
-    if (typeof v !== 'number' || !isFinite(v) || (k !== 'X_MIN' && v <= 0)) return false;
+    v = num(v);
+    if (!finite(v) || (k !== 'X_MIN' && v <= 0)) return false;
   } else return false;
   CONFIG[k] = v;
   return true;
@@ -188,12 +218,12 @@ function kvsSet(k, v) {
 function loadSettings(done) {
   kvsGet('heatmap', function (v) {
     if (v !== undefined) applyKvs(v);
-    kvsGet('heatmap.key', function (k) {
+    kvsGet('heatmap_key', function (k) {
       key = typeof k === 'string' ? k : '';
-      kvsGet('heatmap.server', function (sv) {
+      kvsGet('heatmap_server', function (sv) {
         if (typeof sv === 'string' && sv.indexOf('https://') === 0) server = sv;
-        kvsGet('heatmap.device', function (d) {
-          devId = Number(d) || 0;
+        kvsGet('heatmap_device', function (d) {
+          devId = num(d) || 0;
           done();
         });
       });
@@ -209,7 +239,7 @@ function api(method, path, body, cb) {
   if (body) req.body = JSON.stringify(body);
   Shelly.call('HTTP.Request', req, function (r, err, msg) {
     if (err || !r) return cb(null, 'no answer (' + msg + ')');
-    if (r.code < 200 || r.code >= 300) return cb(null, String(r.code));
+    if (r.code < 200 || r.code >= 300) return cb(null, '' + r.code);
     var d = null;
     try {
       d = r.body ? JSON.parse(r.body) : null;
@@ -218,10 +248,6 @@ function api(method, path, body, cb) {
     }
     cb(d);
   });
-}
-
-function q(s) {
-  return encodeURIComponent(s);
 }
 
 function shellyId() {
@@ -238,7 +264,7 @@ function shellyName() {
 function settingsMeta() {
   var m = {};
   var ks = Object.keys(META);
-  for (var i = 0; i < ks.length; i++) m[ks[i]] = String(CONFIG[META[ks[i]]]);
+  for (var i = 0; i < ks.length; i++) m[ks[i]] = '' + CONFIG[META[ks[i]]];
   return m;
 }
 
@@ -276,7 +302,7 @@ function ensureFunctions(done) {
       if (list && list.length) return next(i + 1);
       var meta = want[i][2];
       meta.topic_read = topic;
-      meta.device_id = String(devId);
+      meta.device_id = '' + devId;
       api('POST', '/functionx/' + iid, { type: want[i][1], installation_id: iid, meta: meta }, function (f, why2) {
         print('heatmap: ' + (why2 ? 'could not make the function ' + meta.name + ': ' + why2 : 'made the function ' + meta.name));
         next(i + 1);
@@ -322,7 +348,7 @@ function refresh() {
       if (!d) return end(why);
       if (d.id !== devId) {
         devId = d.id;
-        kvsSet('heatmap.device', String(devId));
+        kvsSet('heatmap_device', '' + devId);
       }
       applyMeta(d.meta);
       ensureFunctions(function () {
@@ -333,7 +359,7 @@ function refresh() {
   if (iid) return withInstallation();
   api('GET', '/installation', null, function (list, why) {
     if (why) return end(why);
-    for (var i = 0; list && i < list.length; i++) if (String(list[i].client_id) === clientId) iid = list[i].id;
+    for (var i = 0; list && i < list.length; i++) if ('' + list[i].client_id === clientId) iid = list[i].id;
     if (!iid) return end('the key has no installation with client id ' + clientId);
     withInstallation();
   });

@@ -39,8 +39,8 @@ the dashboard's README (*heatmap*).
 
 ## Set up
 
-**1. An API key.** IoT Open takes the API key as both user and password for MQTT, and the script uses it for IoT
-Open's REST API too, to make its device and functions and read its settings. Use a key of an IoT Open user that only
+**1. An API key.** IoT Open takes the API key as the password for MQTT (the user name can be anything), and the
+script uses it for IoT Open's REST API too, to make its device and functions and read its settings. Use a key of an IoT Open user that only
 has the one installation, with the right to create and change devices and functions in it: the key is stored on the
 device.
 
@@ -51,10 +51,16 @@ device.
 | Enable | on |
 | Server | `lynx.iotopen.se:8883` |
 | Client ID | e.g. the device's name |
-| User, Password | the API key in both |
+| Username | anything, e.g. `Shelly` |
+| Password | the API key |
 | SSL/TLS | *Default TLS with validation* |
-| MQTT prefix | `<client id>/obj/shelly/presence`, e.g. `1234/obj/shelly/presence` (the installation's client id first) |
+| MQTT prefix | `<client id>/obj/shelly/<name>`, e.g. `1234/obj/shelly/presence-a1b2c3` (the installation's client id first; a name of its own per sensor, and not under `obj/ha/`, where a Home Assistant bridge publishes) |
+| Enable 'MQTT Control', Enable RPC over MQTT | off: else anyone who may publish in the installation can control the device, or call its API (and read the API key from its KVS) |
 | RPC status notifications, Generic status update | off (else the device sends all its status to IoT Open) |
+
+![The MQTT settings of a Shelly Presence Gen4 filled in as above](docs/mqtt-settings.png)
+
+*An example with a made-up client id (1234) and device; the password is the API key.*
 
 The device restarts; *Connected* shows on the MQTT page when it is up. The Home Assistant integration keeps working:
 it uses the device's local API, not MQTT.
@@ -64,18 +70,31 @@ local network. Give the password to Home Assistant's Shelly integration too.
 
 **4. The API key for the script**, in the device's KVS (the script cannot read the MQTT password).
 
-The KVS (key-value store) is a small store on the Shelly device itself: named values (a key, e.g. `heatmap.key`, and
-its value) that are kept when the device restarts and when the script is updated or replaced, and that scripts can
-read. Depending on the firmware it may not show in the device's web page, but it can always be read and written
-through the device's local API (RPC), for example with `curl` from a computer on the same network:
+The KVS (key-value store) is a small store on the Shelly device itself: named values (a key, e.g. `heatmap_key`, and
+its value; keys cannot contain dots) that are kept when the device restarts and when the script is updated or replaced, and that scripts can
+read. Anyone who can reach the device's API can read it, which is why step 3 matters.
+
+The simplest way to put the key there is a one-time script in the device's web page (the browser handles the
+device's login):
+
+1. *Scripts → Create script*, name it e.g. `setkey`, and paste this line with the API key in place of `<API key>`:
+
+   ```js
+   Shelly.call('KVS.Set', { key: 'heatmap_key', value: '<API key>' }, function (r, e, m) { print(e ? 'error: ' + m : 'saved, rev ' + r.rev); });
+   ```
+
+2. *Save* and *Start*: its log says `saved, rev …`.
+3. Stop the script and **delete it**, so the key is not left in its code.
+
+From a computer, the device's local API (RPC) takes the same call, e.g. with `curl` on Linux or macOS:
 
 ```
-curl --digest -u admin:<device password> -X POST -d '{"id":1,"method":"KVS.Set","params":{"key":"heatmap.key","value":"<API key>"}}' http://<device>/rpc
+curl --digest -u admin -X POST -d '{"id":1,"method":"KVS.Set","params":{"key":"heatmap_key","value":"<API key>"}}' http://<device>/rpc
 ```
 
-`<device>` is the device's IP address or host name, and `admin:<device password>` the password from step 3. To see
-what is stored: the method `KVS.GetMany` (`-d '{"id":1,"method":"KVS.GetMany"}'`); to remove a value: `KVS.Delete`
-with `{"key":"…"}`. Anyone who can reach the device's API can read the KVS, which is why step 3 matters.
+(curl asks for the device password). The device's login is HTTP digest with SHA-256, which Windows' own `curl.exe`
+and PowerShell cannot do (curl error 94, or 401), so on Windows use the script above. `KVS.List` lists the keys
+without their values; `KVS.Delete` with `{"key":"…"}` removes one.
 
 **5. The script** (*Scripts → Create script*): name it e.g. `heatmap`, paste [heatmap.js](heatmap.js), save, start
 it and turn on *Run on startup*. The first time it makes, in the installation whose client id begins the MQTT prefix:
@@ -85,7 +104,7 @@ it and turn on *Run on startup*. The first time it makes, in the installation wh
 - two functions on it: *Vistelse per ruta &lt;device name&gt;* (`<prefix>/cells`, type `heatmap`, with the dashboard
   widget *Värmekarta*) and *Ytans form &lt;device name&gt;* (`<prefix>/shape`, type `heatmap_shape`, hidden).
 
-Its log says what it made. The device's id is kept in the KVS (`heatmap.device`); the functions are found again by
+Its log says what it made. The device's id is kept in the KVS (`heatmap_device`); the functions are found again by
 their topics, so a function removed in IoT Open is made again at the next start.
 
 ## Settings
@@ -96,6 +115,7 @@ their topics, so a function removed in IoT Open is made again at the next start.
 | `heatmap.shape_s` | `SHAPE_S` | 3600 | how often the shape is published again (seconds) |
 | `heatmap.max_gap_s` | `MAX_GAP_S` | 5 | the longest time one position counts |
 | `heatmap.x_min` | `X_MIN` | -8 | the grid's left edge in cells from the sensor |
+| `heatmap.flip_x` | `FLIP_X` | true | mirror x: the sensor counts x the other way than the Shelly app draws it, so this makes the map and its zones look like the app (`true` or `false`) |
 | `heatmap.debug` | `DEBUG` | false | a log line per publish (`true` or `false`) |
 | | `LIVE_TRACK_S` | 50 | how often live tracking is asked to keep going |
 | | `COLS`, `ROWS`, `CELL_M` | 16, 16, 0.5 | the grid |
@@ -112,10 +132,14 @@ object (e.g. `{"PERIOD_S":60,"SHAPE_S":900}`, set like the key above and read at
 
 | KVS key | |
 |---|---|
-| `heatmap.key` | the IoT Open API key |
+| `heatmap_key` | the IoT Open API key |
 | `heatmap` | the settings in use (JSON) |
-| `heatmap.device` | the id of the script's device in IoT Open |
-| `heatmap.server` | another IoT Open server, e.g. `https://lynx.example.com` (default `https://lynx.iotopen.se`) |
+| `heatmap_device` | the id of the script's device in IoT Open |
+| `heatmap_server` | another IoT Open server, e.g. `https://lynx.example.com` (default `https://lynx.iotopen.se`) |
+
+**The device's debug log** (its web page, the console under a script with *Only script logs* off, after *Enable*)
+shows every `HTTP.Request` the script makes, with the API key in its header: the firmware logs it, not the script.
+Turn the debug log off again when done, and take the key out of anything copied from it.
 
 If IoT Open cannot be reached, the script says so in its log and goes on with the settings it has; it asks again
 when MQTT connects, since events sent while it was down are not kept.
