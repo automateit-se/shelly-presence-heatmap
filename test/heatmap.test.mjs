@@ -95,9 +95,67 @@ test('the shape: grid, sensor and the enabled zones with their cells and colours
     { name: 'Zon 203', color: '#010203', rects: [[8, 0, 7, 1]] },
   ]);
   assert.equal(m.payload.value, 3);
-  // and again every hour
-  d.advance(3600);
-  assert.equal(d.sent.filter((x) => x.topic.endsWith('/shape')).length, 2);
+  // and not again while nothing changes: IoT Open keeps the latest
+  d.advance(6 * 3600);
+  assert.equal(d.shapes().length, 1);
+});
+
+const zone = (name, area, color = [10, 20, 30]) => ({ name, enable: true, color, area });
+
+test('the shape again when a zone is redrawn, added or removed: within 10 s, or at once on config_changed', () => {
+  const zones = { 200: zone('Rum', [[-8, 16, 8, 0]]), 201: zone('Ö', [[-3, 7, 1, 11]]) };
+  const d = device({ zones });
+  assert.equal(d.shapes().length, 1);
+  // redrawn (no event, as for a change the device does not announce): found by the revision check
+  zones[201] = zone('Ö', [[-3, 7, 2, 11]]);
+  d.configChanged('presencezone:201', false);
+  d.advance(9);
+  assert.equal(d.shapes().length, 1);
+  d.advance(2);
+  assert.equal(d.shapes().length, 2);
+  assert.deepEqual(JSON.parse(d.shapes()[1].payload.msg).zones[1].rects, [[11, 7, 6, 11]]); // x -3 … 2, mirrored
+  // added, with its event: at once
+  zones[202] = zone('Bord', [[0, 0, 2, 2]]);
+  d.configChanged('presencezone:202');
+  assert.equal(d.shapes().length, 3);
+  assert.equal(d.shapes()[2].payload.value, 3);
+  // removed
+  delete zones[201];
+  d.configChanged('presence');
+  assert.deepEqual(JSON.parse(d.shapes()[3].payload.msg).zones.map((z) => z.name), ['Rum', 'Bord']);
+});
+
+test('a change that does not touch the zones sends nothing', () => {
+  const d = device({ zones: { 200: zone('Rum', [[-8, 16, 8, 0]]) } });
+  d.configChanged('sys'); // e.g. the LED brightness: the revision moves
+  d.configChanged('presencezone:200'); // saved without a change
+  d.advance(60);
+  assert.equal(d.shapes().length, 1);
+});
+
+test('a changed shape while MQTT is down is sent when it is back', () => {
+  const zones = { 200: zone('Rum', [[-8, 16, 8, 0]]) };
+  const d = device({ zones });
+  d.connected = false;
+  zones[200] = zone('Rum', [[-8, 16, 4, 0]]);
+  d.configChanged();
+  assert.equal(d.shapes().length, 1);
+  d.connected = true;
+  d.reconnect();
+  assert.equal(d.shapes().length, 2);
+  // and not a third time
+  d.reconnect();
+  d.advance(60);
+  assert.equal(d.shapes().length, 2);
+});
+
+test('a start without MQTT: the shape when it connects', () => {
+  const d = device({ connected: false, zones: { 200: zone('Rum', [[-8, 16, 8, 0]]) } });
+  d.advance(30);
+  assert.equal(d.shapes().length, 0);
+  d.connected = true;
+  d.reconnect();
+  assert.equal(d.shapes().length, 1);
 });
 
 test('live tracking is asked for at once and kept going', () => {
@@ -118,16 +176,13 @@ test('without an MQTT prefix it says so and sends nothing', () => {
 });
 
 test('settings from the KVS: known keys of the right type', () => {
-  const d = device({ kvs: JSON.stringify({ PERIOD_S: 60, SHAPE_S: 600, MAX_GAP_S: 'x', COLS: -1, NEW: 1 }) });
+  const d = device({ kvs: JSON.stringify({ PERIOD_S: 60, MAX_GAP_S: 'x', COLS: -1, NEW: 1 }) });
   d.track([{ x: 0, y: 1 }]);
   d.advance(2);
   d.track([{ x: 0, y: 1 }]);
   d.advance(60);
   // published after a minute, not five
   assert.equal(last(d, 'cells').payload.value, 2);
-  // the shape after 10 s, then every 10 minutes
-  d.advance(1200);
-  assert.equal(d.sent.filter((x) => x.topic.endsWith('/shape')).length, 3);
   // the grid is still 16 wide (COLS -1 was refused)
   assert.deepEqual(JSON.parse(last(d, 'cells').payload.msg).g, [16, 16]);
 });

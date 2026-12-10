@@ -17,7 +17,6 @@ var CONFIG = {
   PERIOD_S: 300, // how often the sums are published
   MAX_GAP_S: 5, // a longer gap between two positions counts as this long (the person may have left)
   LIVE_TRACK_S: 50, // how often live tracking is asked to keep going
-  SHAPE_S: 3600, // how often the area's shape (grid, zones) is published again
   COLS: 16, // the grid of the device's own app: 16 × 16 cells of 0.5 m, the sensor in the middle of the top edge
   ROWS: 16,
   CELL_M: 0.5,
@@ -41,9 +40,14 @@ var timers = {};
 var refreshing = false;
 var subscribed = false;
 var pending = null;
+var lastShape = ''; // the shape last published (JSON); a new one is published only when it differs
+var shapeDue = false; // a shape is waiting for MQTT
+var readingShape = false;
+var shapeAgain = false; // a change came while the zones were being read
+var lastRev = -1; // the device's configuration revision (sys cfg_rev) when the zones were last read
 
 // device metadata -> setting
-var META = { 'heatmap.period_s': 'PERIOD_S', 'heatmap.shape_s': 'SHAPE_S', 'heatmap.max_gap_s': 'MAX_GAP_S', 'heatmap.x_min': 'X_MIN', 'heatmap.flip_x': 'FLIP_X', 'heatmap.debug': 'DEBUG' };
+var META = { 'heatmap.period_s': 'PERIOD_S', 'heatmap.max_gap_s': 'MAX_GAP_S', 'heatmap.x_min': 'X_MIN', 'heatmap.flip_x': 'FLIP_X', 'heatmap.debug': 'DEBUG' };
 
 // Shelly's script engine lacks some of JavaScript's built-ins (encodeURIComponent, isFinite …): these few helpers
 // use only what it has.
@@ -151,8 +155,16 @@ function rectsOf(area) {
   return out;
 }
 
-/** Reads the zones (PresenceZone 200 …) and publishes the area's shape. */
+/**
+ * Reads the zones (PresenceZone 200 …) and publishes the area's shape when it differs from the one last published
+ * (or could not be sent then). IoT Open keeps the latest message, so an unchanged shape is not sent again.
+ */
 function publishShape() {
+  if (readingShape) {
+    shapeAgain = true;
+    return;
+  }
+  readingShape = true;
   var zones = [];
   function next(id, misses) {
     if (misses >= 3 || id > 230) return done();
@@ -163,10 +175,30 @@ function publishShape() {
     });
   }
   function done() {
-    var shape = { v: 1, g: [CONFIG.COLS, CONFIG.ROWS], cell: CONFIG.CELL_M, unit: 's', origin: [-CONFIG.X_MIN, 0], zones: zones };
-    if (publish('shape', zones.length, JSON.stringify(shape))) log('shape with ' + zones.length + ' zones');
+    readingShape = false;
+    var shape = JSON.stringify({ v: 1, g: [CONFIG.COLS, CONFIG.ROWS], cell: CONFIG.CELL_M, unit: 's', origin: [-CONFIG.X_MIN, 0], zones: zones });
+    if (shape !== lastShape || shapeDue) {
+      if (publish('shape', zones.length, shape)) {
+        lastShape = shape;
+        shapeDue = false;
+        log('shape with ' + zones.length + ' zones');
+      } else shapeDue = true;
+    }
+    if (shapeAgain) {
+      shapeAgain = false;
+      publishShape();
+    }
   }
   next(200, 0);
+}
+
+/** The device's configuration changed (its revision counter moved): read the zones again. */
+function checkConfig() {
+  var sys = Shelly.getComponentStatus('sys');
+  var rev = sys && sys.cfg_rev !== undefined ? sys.cfg_rev : -1;
+  if (rev === lastRev) return;
+  lastRev = rev;
+  publishShape();
 }
 
 function keepTracking() {
@@ -281,8 +313,9 @@ function applyMeta(meta) {
     var o = {};
     for (var j = 0; j < ks.length; j++) o[META[ks[j]]] = CONFIG[META[ks[j]]];
     kvsSet('heatmap', JSON.stringify(o));
-    log('settings from IoT Open: every ' + CONFIG.PERIOD_S + ' s, shape every ' + CONFIG.SHAPE_S + ' s');
+    log('settings from IoT Open: every ' + CONFIG.PERIOD_S + ' s');
     schedule();
+    publishShape(); // the grid's edge or mirroring may have changed
   }
   return changed;
 }
@@ -379,6 +412,8 @@ function onConnect() {
     MQTT.subscribe(clientId + '/evt/devicex/updated', onDeviceEvent);
     subscribed = true;
   }
+  // a shape that could not be sent, or none yet
+  if (shapeDue || !lastShape) publishShape();
   // events sent while the connection was down are not kept: read again
   refresh();
 }
@@ -389,7 +424,8 @@ function schedule() {
   for (var i = 0; i < names.length; i++) Timer.clear(timers[names[i]]);
   timers.track = Timer.set(CONFIG.LIVE_TRACK_S * 1000, true, keepTracking);
   timers.cells = Timer.set(CONFIG.PERIOD_S * 1000, true, publishCells);
-  timers.shape = Timer.set(CONFIG.SHAPE_S * 1000, true, publishShape);
+  // the configuration revision is a local lookup: cheap enough to check often
+  timers.config = Timer.set(10000, true, checkConfig);
 }
 
 function start() {
@@ -400,17 +436,21 @@ function start() {
   base = cut > 0 ? prefix.slice(cut + 1) : '';
   if (!prefix) print('heatmap: set an MQTT prefix (Settings → MQTT), e.g. <client id>/obj/shelly/presence');
   Shelly.addEventHandler(function (e) {
-    if (!e || !e.info || e.info.component !== 'presence') return;
+    if (!e || !e.info) return;
+    var c = '' + e.info.component;
+    // a zone changed: read at once (the revision check would find it within 10 s anyway)
+    if (e.info.event === 'config_changed' && c.indexOf('presence') === 0) return checkConfig();
+    if (c !== 'presence') return;
     if (e.info.event === 'track') onTrack(e.info.object, e.info.ts || now());
     else if (e.info.event === 'no_track') lastTs = 0;
   });
   keepTracking();
   schedule();
-  // the shape once MQTT is up after a start
-  Timer.set(10000, false, publishShape);
+  var sys = Shelly.getComponentStatus('sys');
+  lastRev = sys && sys.cfg_rev !== undefined ? sys.cfg_rev : -1;
   MQTT.setConnectHandler(onConnect);
   if (MQTT.isConnected()) onConnect();
-  log('every ' + CONFIG.PERIOD_S + ' s, shape every ' + CONFIG.SHAPE_S + ' s' + (key ? ', settings from IoT Open' : ''));
+  log('every ' + CONFIG.PERIOD_S + ' s' + (key ? ', settings from IoT Open' : ''));
 }
 
 loadSettings(start);

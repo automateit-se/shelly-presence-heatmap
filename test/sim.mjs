@@ -68,7 +68,7 @@ export function device({ prefix = '9999/obj/shelly/presence', connected = true, 
       },
     },
     Shelly: {
-      getComponentStatus: (k) => (k === 'sys' ? { unixtime: clock } : null),
+      getComponentStatus: (k) => (k === 'sys' ? { unixtime: clock, cfg_rev: sim.rev } : null),
       getComponentConfig: (k) => (k === 'mqtt' ? { topic_prefix: prefix } : null),
       getDeviceInfo: () => ({ id: 'presence-test01', name: 'Testrum' }),
       addEventHandler: (fn) => handlers.push(fn),
@@ -130,6 +130,17 @@ export function device({ prefix = '9999/obj/shelly/presence', connected = true, 
     },
     noTrack() {
       for (const h of handlers) h({ component: 'presence', info: { component: 'presence', event: 'no_track', ts: clock } });
+    },
+    /** The device's configuration revision (sys cfg_rev): moved by any change of its settings. */
+    rev: 10,
+    zones,
+    /** A setting of the device changed: the revision moves, and the component reports config_changed. */
+    configChanged(component = 'presencezone:200', event = true) {
+      sim.rev++;
+      if (event) for (const h of handlers) h({ component, info: { component, event: 'config_changed', ts: clock } });
+    },
+    shapes() {
+      return sent.filter((m) => m.topic.endsWith('/shape'));
     },
     /** IoT Open's event that a device changed. */
     deviceEvent() {
