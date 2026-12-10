@@ -115,6 +115,7 @@ their topics, so a function removed in IoT Open is made again at the next start.
 | `heatmap.shape_s` | `SHAPE_S` | 3600 | how often the shape is published again (seconds) |
 | `heatmap.max_gap_s` | `MAX_GAP_S` | 5 | the longest time one position counts |
 | `heatmap.x_min` | `X_MIN` | -8 | the grid's left edge in cells from the sensor |
+| `heatmap.flip_x` | `FLIP_X` | true | mirror x: the sensor counts x the other way than the Shelly app draws it, so this makes the map and its zones look like the app (`true` or `false`) |
 | `heatmap.debug` | `DEBUG` | false | a log line per publish (`true` or `false`) |
 | | `LIVE_TRACK_S` | 50 | how often live tracking is asked to keep going |
 | | `COLS`, `ROWS`, `CELL_M` | 16, 16, 0.5 | the grid |
@@ -135,6 +136,10 @@ object (e.g. `{"PERIOD_S":60,"SHAPE_S":900}`, set like the key above and read at
 | `heatmap` | the settings in use (JSON) |
 | `heatmap_device` | the id of the script's device in IoT Open |
 | `heatmap_server` | another IoT Open server, e.g. `https://lynx.example.com` (default `https://lynx.iotopen.se`) |
+
+**The device's debug log** (its web page, the console under a script with *Only script logs* off, after *Enable*)
+shows every `HTTP.Request` the script makes, with the API key in its header: the firmware logs it, not the script.
+Turn the debug log off again when done, and take the key out of anything copied from it.
 
 If IoT Open cannot be reached, the script says so in its log and goes on with the settings it has; it asks again
 when MQTT connects, since events sent while it was down are not kept.

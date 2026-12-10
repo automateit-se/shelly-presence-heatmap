@@ -22,6 +22,7 @@ var CONFIG = {
   ROWS: 16,
   CELL_M: 0.5,
   X_MIN: -8, // the leftmost grid line, in cells from the sensor (-8 = 4 m to the left)
+  FLIP_X: true, // the sensor counts x the other way than its app draws it: mirror, so the map looks like the app
   DEBUG: false,
 };
 
@@ -42,7 +43,7 @@ var subscribed = false;
 var pending = null;
 
 // device metadata -> setting
-var META = { 'heatmap.period_s': 'PERIOD_S', 'heatmap.shape_s': 'SHAPE_S', 'heatmap.max_gap_s': 'MAX_GAP_S', 'heatmap.x_min': 'X_MIN', 'heatmap.debug': 'DEBUG' };
+var META = { 'heatmap.period_s': 'PERIOD_S', 'heatmap.shape_s': 'SHAPE_S', 'heatmap.max_gap_s': 'MAX_GAP_S', 'heatmap.x_min': 'X_MIN', 'heatmap.flip_x': 'FLIP_X', 'heatmap.debug': 'DEBUG' };
 
 // Shelly's script engine lacks some of JavaScript's built-ins (encodeURIComponent, isFinite …): these few helpers
 // use only what it has.
@@ -82,7 +83,7 @@ function now() {
 
 /** The cell index of a position in metres (x across, y away from the sensor), or -1 outside the grid. */
 function cellOf(x, y) {
-  var c = Math.floor(x / CONFIG.CELL_M) - CONFIG.X_MIN;
+  var c = Math.floor((CONFIG.FLIP_X ? -x : x) / CONFIG.CELL_M) - CONFIG.X_MIN;
   var r = Math.floor(y / CONFIG.CELL_M);
   if (c < 0 || c >= CONFIG.COLS || r < 0 || r >= CONFIG.ROWS) return -1;
   return r * CONFIG.COLS + c;
@@ -143,7 +144,9 @@ function rectsOf(area) {
   var out = [];
   for (var i = 0; area && i < area.length; i++) {
     var a = area[i];
-    out.push([a[0] - CONFIG.X_MIN, a[1], a[2] - CONFIG.X_MIN, a[3]]);
+    var x0 = CONFIG.FLIP_X ? -a[0] : a[0];
+    var x1 = CONFIG.FLIP_X ? -a[2] : a[2];
+    out.push([x0 - CONFIG.X_MIN, a[1], x1 - CONFIG.X_MIN, a[3]]);
   }
   return out;
 }

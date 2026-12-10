@@ -22,9 +22,10 @@ test('time per cell from live tracking, published every 5 minutes', () => {
   assert.equal(m.topic, '9999/obj/shelly/presence/cells');
   const c = cellsOf(m);
   assert.deepEqual(c.g, [16, 16]);
-  // the time since the previous position goes to each current one: 10 s in cell 2 × 16 + 8, then 4 s for each of the
-  // two (the first of their events takes the 1 s step from the single person's last one)
-  assert.equal(c.c[String(2 * 16 + 8)], 10);
+  // the time since the previous position goes to each current one: 10 s in cell 2 × 16 + 7 (x is mirrored, as in the
+  // Shelly app: 0.2 m to the sensor's right is just left of the middle), then 4 s for each of the two (the first of
+  // their events takes the 1 s step from the single person's last one)
+  assert.equal(c.c[String(2 * 16 + 7)], 10);
   assert.equal(c.c[String(15 * 16 + 0)], 4);
   assert.equal(c.c[String(15 * 16 + 15)], 4);
   assert.equal(m.payload.value, 18);
@@ -87,10 +88,11 @@ test('the shape: grid, sensor and the enabled zones with their cells and colours
   assert.equal(s.cell, 0.5);
   assert.equal(s.unit, 's');
   assert.deepEqual(s.origin, [8, 0]);
+  // x mirrored like the positions, so the zones and the cells line up as in the Shelly app
   assert.deepEqual(s.zones, [
-    { name: 'Rum', color: '#ffffff', rects: [[0, 16, 16, 0]] },
-    { name: 'Ö', color: '#f5c400', rects: [[5, 7, 9, 11], [9, 8, 10, 9]] },
-    { name: 'Zon 203', color: '#010203', rects: [[8, 0, 9, 1]] },
+    { name: 'Rum', color: '#ffffff', rects: [[16, 16, 0, 0]] },
+    { name: 'Ö', color: '#f5c400', rects: [[11, 7, 7, 11], [7, 8, 6, 9]] },
+    { name: 'Zon 203', color: '#010203', rects: [[8, 0, 7, 1]] },
   ]);
   assert.equal(m.payload.value, 3);
   // and again every hour
@@ -141,4 +143,14 @@ test('a KVS value stored as an object, and one that is not JSON', () => {
   assert.ok(b.printed.some((s) => s.includes('not JSON')));
   b.advance(300);
   assert.ok(last(b, 'cells'));
+});
+
+test('FLIP_X off: x as the sensor counts it, for positions and zones alike', () => {
+  const d = device({ kvs: JSON.stringify({ FLIP_X: false }), zones: { 200: { name: 'Ö', color: [1, 2, 3], area: [[-3, 7, 1, 11]] } } });
+  d.track([{ x: 0.2, y: 1.2 }]);
+  d.advance(1);
+  d.track([{ x: 0.2, y: 1.2 }]);
+  d.advance(300);
+  assert.deepEqual(cellsOf(last(d, 'cells')).c, { [String(2 * 16 + 8)]: 1 });
+  assert.deepEqual(JSON.parse(last(d, 'shape').payload.msg).zones[0].rects, [[5, 7, 9, 11]]);
 });
