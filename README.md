@@ -72,16 +72,29 @@ local network. Give the password to Home Assistant's Shelly integration too.
 
 The KVS (key-value store) is a small store on the Shelly device itself: named values (a key, e.g. `heatmap.key`, and
 its value) that are kept when the device restarts and when the script is updated or replaced, and that scripts can
-read. Depending on the firmware it may not show in the device's web page, but it can always be read and written
-through the device's local API (RPC), for example with `curl` from a computer on the same network:
+read. Anyone who can reach the device's API can read it, which is why step 3 matters.
+
+The simplest way to put the key there is a one-time script in the device's web page (the browser handles the
+device's login):
+
+1. *Scripts → Create script*, name it e.g. `setkey`, and paste this line with the API key in place of `<API key>`:
+
+   ```js
+   Shelly.call('KVS.Set', { key: 'heatmap.key', value: '<API key>' }, function (r, e, m) { print(e ? 'error: ' + m : 'saved, rev ' + r.rev); });
+   ```
+
+2. *Save* and *Start*: its log says `saved, rev …`.
+3. Stop the script and **delete it**, so the key is not left in its code.
+
+From a computer, the device's local API (RPC) takes the same call, e.g. with `curl` on Linux or macOS:
 
 ```
-curl --digest -u admin:<device password> -X POST -d '{"id":1,"method":"KVS.Set","params":{"key":"heatmap.key","value":"<API key>"}}' http://<device>/rpc
+curl --digest -u admin -X POST -d '{"id":1,"method":"KVS.Set","params":{"key":"heatmap.key","value":"<API key>"}}' http://<device>/rpc
 ```
 
-`<device>` is the device's IP address or host name, and `admin:<device password>` the password from step 3. To see
-what is stored: the method `KVS.GetMany` (`-d '{"id":1,"method":"KVS.GetMany"}'`); to remove a value: `KVS.Delete`
-with `{"key":"…"}`. Anyone who can reach the device's API can read the KVS, which is why step 3 matters.
+(curl asks for the device password). The device's login is HTTP digest with SHA-256, which Windows' own `curl.exe`
+and PowerShell cannot do (curl error 94, or 401), so on Windows use the script above. `KVS.List` lists the keys
+without their values; `KVS.Delete` with `{"key":"…"}` removes one.
 
 **5. The script** (*Scripts → Create script*): name it e.g. `heatmap`, paste [heatmap.js](heatmap.js), save, start
 it and turn on *Run on startup*. The first time it makes, in the installation whose client id begins the MQTT prefix:
