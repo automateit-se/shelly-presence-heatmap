@@ -58,6 +58,10 @@ device.
 | Enable 'MQTT Control', Enable RPC over MQTT | off: else anyone who may publish in the installation can control the device, or call its API (and read the API key from its KVS) |
 | RPC status notifications, Generic status update | off (else the device sends all its status to IoT Open) |
 
+![The MQTT settings of a Shelly Presence Gen4 filled in as above](docs/mqtt-settings.png)
+
+*An example with a made-up client id (1234) and device; the password is the API key.*
+
 The device restarts; *Connected* shows on the MQTT page when it is up. The Home Assistant integration keeps working:
 it uses the device's local API, not MQTT.
 
