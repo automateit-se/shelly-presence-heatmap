@@ -70,8 +70,8 @@ local network. Give the password to Home Assistant's Shelly integration too.
 
 **4. The API key for the script**, in the device's KVS (the script cannot read the MQTT password).
 
-The KVS (key-value store) is a small store on the Shelly device itself: named values (a key, e.g. `heatmap.key`, and
-its value) that are kept when the device restarts and when the script is updated or replaced, and that scripts can
+The KVS (key-value store) is a small store on the Shelly device itself: named values (a key, e.g. `heatmap_key`, and
+its value; keys cannot contain dots) that are kept when the device restarts and when the script is updated or replaced, and that scripts can
 read. Anyone who can reach the device's API can read it, which is why step 3 matters.
 
 The simplest way to put the key there is a one-time script in the device's web page (the browser handles the
@@ -80,7 +80,7 @@ device's login):
 1. *Scripts → Create script*, name it e.g. `setkey`, and paste this line with the API key in place of `<API key>`:
 
    ```js
-   Shelly.call('KVS.Set', { key: 'heatmap.key', value: '<API key>' }, function (r, e, m) { print(e ? 'error: ' + m : 'saved, rev ' + r.rev); });
+   Shelly.call('KVS.Set', { key: 'heatmap_key', value: '<API key>' }, function (r, e, m) { print(e ? 'error: ' + m : 'saved, rev ' + r.rev); });
    ```
 
 2. *Save* and *Start*: its log says `saved, rev …`.
@@ -89,7 +89,7 @@ device's login):
 From a computer, the device's local API (RPC) takes the same call, e.g. with `curl` on Linux or macOS:
 
 ```
-curl --digest -u admin -X POST -d '{"id":1,"method":"KVS.Set","params":{"key":"heatmap.key","value":"<API key>"}}' http://<device>/rpc
+curl --digest -u admin -X POST -d '{"id":1,"method":"KVS.Set","params":{"key":"heatmap_key","value":"<API key>"}}' http://<device>/rpc
 ```
 
 (curl asks for the device password). The device's login is HTTP digest with SHA-256, which Windows' own `curl.exe`
@@ -104,7 +104,7 @@ it and turn on *Run on startup*. The first time it makes, in the installation wh
 - two functions on it: *Vistelse per ruta &lt;device name&gt;* (`<prefix>/cells`, type `heatmap`, with the dashboard
   widget *Värmekarta*) and *Ytans form &lt;device name&gt;* (`<prefix>/shape`, type `heatmap_shape`, hidden).
 
-Its log says what it made. The device's id is kept in the KVS (`heatmap.device`); the functions are found again by
+Its log says what it made. The device's id is kept in the KVS (`heatmap_device`); the functions are found again by
 their topics, so a function removed in IoT Open is made again at the next start.
 
 ## Settings
@@ -131,10 +131,10 @@ object (e.g. `{"PERIOD_S":60,"SHAPE_S":900}`, set like the key above and read at
 
 | KVS key | |
 |---|---|
-| `heatmap.key` | the IoT Open API key |
+| `heatmap_key` | the IoT Open API key |
 | `heatmap` | the settings in use (JSON) |
-| `heatmap.device` | the id of the script's device in IoT Open |
-| `heatmap.server` | another IoT Open server, e.g. `https://lynx.example.com` (default `https://lynx.iotopen.se`) |
+| `heatmap_device` | the id of the script's device in IoT Open |
+| `heatmap_server` | another IoT Open server, e.g. `https://lynx.example.com` (default `https://lynx.iotopen.se`) |
 
 If IoT Open cannot be reached, the script says so in its log and goes on with the settings it has; it asks again
 when MQTT connects, since events sent while it was down are not kept.

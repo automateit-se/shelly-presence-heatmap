@@ -74,6 +74,8 @@ export function device({ prefix = '9999/obj/shelly/presence', connected = true, 
       addEventHandler: (fn) => handlers.push(fn),
       call: (method, params, cb) => {
         calls.push(method);
+        // like firmware 2.2.0: KVS keys with dots are refused
+        if ((method === 'KVS.Get' || method === 'KVS.Set') && String(params.key).includes('.')) return cb(null, -103, "Invalid argument 'key': keys with dots are not supported!");
         if (method === 'KVS.Get') return params.key in kv ? cb({ etag: 'x', value: kv[params.key] }, 0, '') : cb(null, -114, 'not found');
         if (method === 'KVS.Set') {
           kv[params.key] = params.value;

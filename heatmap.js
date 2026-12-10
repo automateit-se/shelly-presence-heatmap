@@ -11,7 +11,7 @@
 
 // Settings: the defaults below, over them the device's KVS (key "heatmap", a JSON object, e.g. {"PERIOD_S": 60}),
 // and over those the metadata of the script's own device in IoT Open (heatmap.period_s …), read at start and again
-// when IoT Open says a device changed (evt/devicex/updated). With an API key in the KVS ("heatmap.key"), the script
+// when IoT Open says a device changed (evt/devicex/updated). With an API key in the KVS ("heatmap_key"), the script
 // makes that device and its two functions itself the first time.
 var CONFIG = {
   PERIOD_S: 300, // how often the sums are published
@@ -32,10 +32,10 @@ var lastTs = 0; // time of the previous position, 0 = none (no one in the room)
 var prefix = '';
 var clientId = ''; // the first part of the prefix
 var base = ''; // the rest: the topics in IoT Open, e.g. obj/shelly/presence
-var key = ''; // IoT Open API key (KVS "heatmap.key"); none = KVS settings only
+var key = ''; // IoT Open API key (KVS "heatmap_key"); none = KVS settings only
 var server = 'https://lynx.iotopen.se';
 var iid = 0; // installation
-var devId = 0; // the script's device in IoT Open (KVS "heatmap.device")
+var devId = 0; // the script's device in IoT Open (KVS "heatmap_device")
 var timers = {};
 var refreshing = false;
 var subscribed = false;
@@ -188,11 +188,11 @@ function kvsSet(k, v) {
 function loadSettings(done) {
   kvsGet('heatmap', function (v) {
     if (v !== undefined) applyKvs(v);
-    kvsGet('heatmap.key', function (k) {
+    kvsGet('heatmap_key', function (k) {
       key = typeof k === 'string' ? k : '';
-      kvsGet('heatmap.server', function (sv) {
+      kvsGet('heatmap_server', function (sv) {
         if (typeof sv === 'string' && sv.indexOf('https://') === 0) server = sv;
-        kvsGet('heatmap.device', function (d) {
+        kvsGet('heatmap_device', function (d) {
           devId = Number(d) || 0;
           done();
         });
@@ -322,7 +322,7 @@ function refresh() {
       if (!d) return end(why);
       if (d.id !== devId) {
         devId = d.id;
-        kvsSet('heatmap.device', String(devId));
+        kvsSet('heatmap_device', String(devId));
       }
       applyMeta(d.meta);
       ensureFunctions(function () {
