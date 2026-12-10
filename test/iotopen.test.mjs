@@ -15,7 +15,6 @@ test('the first time: makes its device with the settings, and the two functions'
   assert.equal(dev.installation_id, 77);
   assert.deepEqual(dev.meta, {
     'heatmap.period_s': '300',
-    'heatmap.shape_s': '3600',
     'heatmap.max_gap_s': '5',
     'heatmap.x_min': '-8',
     'heatmap.flip_x': 'true',
@@ -52,7 +51,7 @@ test('a setting changed in IoT Open: read on the event, applied, kept in the KVS
   const cloud = iotOpen();
   const d = device({ store, cloud });
   cloud.devices[0].meta['heatmap.period_s'] = '60';
-  cloud.devices[0].meta['heatmap.shape_s'] = 'soon'; // not a number: left as it was
+  cloud.devices[0].meta['heatmap.max_gap_s'] = 'soon'; // not a number: left as it was
   // three events at once (a save may change several things): one read, 3 s after the last
   d.deviceEvent();
   d.advance(1);
@@ -63,7 +62,7 @@ test('a setting changed in IoT Open: read on the event, applied, kept in the KVS
   assert.equal(gets(cloud, '/devicex/77/'), reads);
   d.advance(1);
   assert.equal(gets(cloud, '/devicex/77/'), reads + 1);
-  assert.deepEqual(JSON.parse(d.kv.heatmap), { PERIOD_S: 60, SHAPE_S: 3600, MAX_GAP_S: 5, X_MIN: -8, FLIP_X: true, DEBUG: false });
+  assert.deepEqual(JSON.parse(d.kv.heatmap), { PERIOD_S: 60, MAX_GAP_S: 5, X_MIN: -8, FLIP_X: true, DEBUG: false });
   // the sums now every minute
   d.track([{ x: 0, y: 1 }]);
   d.advance(2);
@@ -112,4 +111,17 @@ test('without a key: no requests, KVS settings only', () => {
   const cloud = iotOpen();
   device({ store: { 'heatmap_server': 'https://lynx.example' }, cloud });
   assert.equal(cloud.requests.length, 0);
+});
+
+test('mirroring switched off in IoT Open: the shape is sent again, mirrored back', () => {
+  const cloud = iotOpen();
+  const d = device({ store, cloud, zones: { 200: { name: 'Ö', enable: true, color: [1, 2, 3], area: [[-3, 7, 1, 11]] } } });
+  const shapes = () => d.sent.filter((m) => m.topic.endsWith('/shape'));
+  assert.equal(shapes().length, 1);
+  assert.deepEqual(JSON.parse(shapes()[0].payload.msg).zones[0].rects, [[11, 7, 7, 11]]);
+  cloud.devices[0].meta['heatmap.flip_x'] = 'false';
+  d.deviceEvent();
+  d.advance(4);
+  assert.equal(shapes().length, 2);
+  assert.deepEqual(JSON.parse(shapes()[1].payload.msg).zones[0].rects, [[5, 7, 9, 11]]);
 });

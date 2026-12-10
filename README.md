@@ -16,8 +16,12 @@ two messages. This script is a simple way to try it.
   events does not count as a long stay, and nothing after `no_track` (the room is empty).
 - Every 5 minutes (`PERIOD_S`) publishes the sums, then starts over. Only sums leave the device: no positions and no times of
   single visits.
-- Every hour (`SHAPE_S`, and 10 s after a start) publishes the area's shape: the grid, the cell size, the sensor's place and the
-  enabled zones (`PresenceZone` 200 …) with their names, colours and cells.
+- Publishes the area's shape when it connects and whenever it changes: the grid, the cell size, the sensor's place
+  and the enabled zones (`PresenceZone` 200 …) with their names, colours and cells. The device counts its
+  configuration changes (`cfg_rev`, a local lookup the script checks every 10 s) and reports a changed zone at once
+  (`config_changed`); the script then reads the zones and sends the shape only if it differs from the one last sent.
+  IoT Open keeps the latest message, so nothing is sent while nothing changes; a shape that could not be sent (MQTT
+  down) is sent when MQTT is back.
 - With an API key, makes its own device and two functions in IoT Open the first time, and takes its settings (how
   often it publishes, among others) from the device's metadata: change them there and the script follows at once.
 
@@ -112,7 +116,6 @@ their topics, so a function removed in IoT Open is made again at the next start.
 | Metadata on the device | Setting | Default | |
 |---|---|---|---|
 | `heatmap.period_s` | `PERIOD_S` | 300 | how often the sums are published (seconds) |
-| `heatmap.shape_s` | `SHAPE_S` | 3600 | how often the shape is published again (seconds) |
 | `heatmap.max_gap_s` | `MAX_GAP_S` | 5 | the longest time one position counts |
 | `heatmap.x_min` | `X_MIN` | -8 | the grid's left edge in cells from the sensor |
 | `heatmap.flip_x` | `FLIP_X` | true | mirror x: the sensor counts x the other way than the Shelly app draws it, so this makes the map and its zones look like the app (`true` or `false`) |
@@ -128,7 +131,7 @@ Values that are not valid (not a number, not above 0 except `heatmap.x_min`) are
 
 The settings in use are kept in the KVS (`heatmap`), so a start without IoT Open uses the latest ones. Without an API
 key in the KVS the script does not use IoT Open's REST API at all: the settings are then the KVS's `heatmap`, a JSON
-object (e.g. `{"PERIOD_S":60,"SHAPE_S":900}`, set like the key above and read at start), or the top of the script.
+object (e.g. `{"PERIOD_S":60}`, set like the key above and read at start), or the top of the script.
 
 | KVS key | |
 |---|---|
