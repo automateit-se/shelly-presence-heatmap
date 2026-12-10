@@ -95,10 +95,12 @@ export function device({ prefix = '9999/obj/shelly/presence', connected = true, 
     JSON,
     Math,
     Object,
-    String,
-    Number,
-    isFinite,
-    encodeURIComponent,
+    // not in Shelly's script engine (firmware 2.2.0): undefined here too, so a use of them fails the tests
+    encodeURIComponent: undefined,
+    decodeURIComponent: undefined,
+    isFinite: undefined,
+    Number: undefined,
+    String: undefined,
   };
   const src = fs.readFileSync(new URL('../heatmap.js', import.meta.url), 'utf8').replace('DEBUG: false', `DEBUG: ${debug}`);
   const sim = {
