@@ -39,8 +39,8 @@ the dashboard's README (*heatmap*).
 
 ## Set up
 
-**1. An API key.** IoT Open takes the API key as both user and password for MQTT, and the script uses it for IoT
-Open's REST API too, to make its device and functions and read its settings. Use a key of an IoT Open user that only
+**1. An API key.** IoT Open takes the API key as the password for MQTT (the user name can be anything), and the
+script uses it for IoT Open's REST API too, to make its device and functions and read its settings. Use a key of an IoT Open user that only
 has the one installation, with the right to create and change devices and functions in it: the key is stored on the
 device.
 
@@ -51,9 +51,11 @@ device.
 | Enable | on |
 | Server | `lynx.iotopen.se:8883` |
 | Client ID | e.g. the device's name |
-| User, Password | the API key in both |
+| Username | anything, e.g. `Shelly` |
+| Password | the API key |
 | SSL/TLS | *Default TLS with validation* |
-| MQTT prefix | `<client id>/obj/shelly/presence`, e.g. `1234/obj/shelly/presence` (the installation's client id first) |
+| MQTT prefix | `<client id>/obj/shelly/<name>`, e.g. `1234/obj/shelly/presence-a1b2c3` (the installation's client id first; a name of its own per sensor, and not under `obj/ha/`, where a Home Assistant bridge publishes) |
+| Enable 'MQTT Control', Enable RPC over MQTT | off: else anyone who may publish in the installation can control the device, or call its API (and read the API key from its KVS) |
 | RPC status notifications, Generic status update | off (else the device sends all its status to IoT Open) |
 
 The device restarts; *Connected* shows on the MQTT page when it is up. The Home Assistant integration keeps working:
