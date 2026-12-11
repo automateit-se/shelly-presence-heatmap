@@ -22,6 +22,7 @@ var CONFIG = {
   CELL_M: 0.5,
   X_MIN: -8, // the leftmost grid line, in cells from the sensor (-8 = 4 m to the left)
   FLIP_X: true, // the sensor counts x the other way than its app draws it: mirror, so the map looks like the app
+  LIVE: 'auto', // positions in real time on live/…: 'auto' on request (a minute per ask), 'on' always, 'off' never
   DEBUG: false,
 };
 
@@ -45,9 +46,14 @@ var shapeDue = false; // a shape is waiting for MQTT
 var readingShape = false;
 var shapeAgain = false; // a change came while the zones were being read
 var lastRev = -1; // the device's configuration revision (sys cfg_rev) when the zones were last read
+var liveTopic = ''; // live/<base>: IoT Open passes live/… on to subscribers without keeping it
+var liveUntil = 0; // 'auto': positions are sent until then (a minute after the latest ask)
+var liveEmpty = false; // the empty list was sent after the room emptied
+var subscribedLive = false;
+var LIVE_MODES = ['auto', 'on', 'off'];
 
 // device metadata -> setting
-var META = { 'heatmap.period_s': 'PERIOD_S', 'heatmap.max_gap_s': 'MAX_GAP_S', 'heatmap.x_min': 'X_MIN', 'heatmap.flip_x': 'FLIP_X', 'heatmap.debug': 'DEBUG' };
+var META = { 'heatmap.period_s': 'PERIOD_S', 'heatmap.max_gap_s': 'MAX_GAP_S', 'heatmap.x_min': 'X_MIN', 'heatmap.flip_x': 'FLIP_X', 'heatmap.live': 'LIVE', 'heatmap.debug': 'DEBUG' };
 
 // Shelly's script engine lacks some of JavaScript's built-ins (encodeURIComponent, isFinite …): these few helpers
 // use only what it has.
@@ -94,7 +100,28 @@ function cellOf(x, y) {
 }
 
 /** Positions from a live tracking event: each object's time since the previous event goes to its cell. */
+function streaming() {
+  if (!liveTopic || CONFIG.LIVE === 'off') return false;
+  return CONFIG.LIVE === 'on' || now() < liveUntil;
+}
+
+/** Everyone's position now, in grid units (like the cells: mirrored, from the grid's corner), on live/…/positions. */
+function publishLive(objects) {
+  if (!prefix || !MQTT.isConnected()) return;
+  var p = [];
+  for (var i = 0; objects && i < objects.length; i++) {
+    var c = (CONFIG.FLIP_X ? -objects[i].x : objects[i].x) / CONFIG.CELL_M - CONFIG.X_MIN;
+    var r = objects[i].y / CONFIG.CELL_M;
+    if (c >= 0 && c <= CONFIG.COLS && r >= 0 && r <= CONFIG.ROWS) p.push([Math.round(c * 100) / 100, Math.round(r * 100) / 100]);
+  }
+  MQTT.publish(clientId + '/' + liveTopic + '/positions', JSON.stringify({ value: p.length, timestamp: now(), msg: JSON.stringify({ v: 1, p: p }) }), 0, false);
+}
+
 function onTrack(objects, ts) {
+  if (streaming()) {
+    publishLive(objects);
+    liveEmpty = false;
+  }
   var dt = lastTs ? ts - lastTs : 0;
   if (dt > CONFIG.MAX_GAP_S) dt = CONFIG.MAX_GAP_S;
   if (dt < 0) dt = 0;
@@ -176,7 +203,12 @@ function publishShape() {
   }
   function done() {
     readingShape = false;
-    var shape = JSON.stringify({ v: 1, g: [CONFIG.COLS, CONFIG.ROWS], cell: CONFIG.CELL_M, unit: 's', origin: [-CONFIG.X_MIN, 0], zones: zones });
+    var o = { v: 1, g: [CONFIG.COLS, CONFIG.ROWS], cell: CONFIG.CELL_M, unit: 's', origin: [-CONFIG.X_MIN, 0], zones: zones };
+    if (liveTopic) {
+      o.live = liveTopic;
+      o.live_mode = CONFIG.LIVE;
+    }
+    var shape = JSON.stringify(o);
     if (shape !== lastShape || shapeDue) {
       if (publish('shape', zones.length, shape)) {
         lastShape = shape;
@@ -214,6 +246,8 @@ function setValue(k, v) {
     if (v === true || v === 'true' || v === '1' || v === 1) v = true;
     else if (v === false || v === 'false' || v === '0' || v === 0) v = false;
     else return false;
+  } else if (typeof cur === 'string') {
+    if (LIVE_MODES.indexOf(v) < 0) return false;
   } else if (typeof cur === 'number') {
     v = num(v);
     if (!finite(v) || (k !== 'X_MIN' && v <= 0)) return false;
@@ -407,7 +441,16 @@ function onDeviceEvent() {
   });
 }
 
+/** Someone wants the positions ('auto'): send them for a minute from now. */
+function onWant() {
+  if (CONFIG.LIVE === 'auto') liveUntil = now() + 60;
+}
+
 function onConnect() {
+  if (!subscribedLive && liveTopic) {
+    MQTT.subscribe(clientId + '/' + liveTopic + '/want', onWant);
+    subscribedLive = true;
+  }
   if (!subscribed && clientId) {
     MQTT.subscribe(clientId + '/evt/devicex/updated', onDeviceEvent);
     subscribed = true;
@@ -434,6 +477,7 @@ function start() {
   var cut = prefix.indexOf('/');
   clientId = cut > 0 ? prefix.slice(0, cut) : '';
   base = cut > 0 ? prefix.slice(cut + 1) : '';
+  liveTopic = base ? 'live/' + base : '';
   if (!prefix) print('heatmap: set an MQTT prefix (Settings → MQTT), e.g. <client id>/obj/shelly/presence');
   Shelly.addEventHandler(function (e) {
     if (!e || !e.info) return;
@@ -442,7 +486,14 @@ function start() {
     if (e.info.event === 'config_changed' && c.indexOf('presence') === 0) return checkConfig();
     if (c !== 'presence') return;
     if (e.info.event === 'track') onTrack(e.info.object, e.info.ts || now());
-    else if (e.info.event === 'no_track') lastTs = 0;
+    else if (e.info.event === 'no_track') {
+      lastTs = 0;
+      // the room is empty: say so once, so the dots go
+      if (streaming() && !liveEmpty) {
+        publishLive([]);
+        liveEmpty = true;
+      }
+    }
   });
   keepTracking();
   schedule();
