@@ -49,6 +49,9 @@ var lastRev = -1; // the device's configuration revision (sys cfg_rev) when the 
 var liveTopic = ''; // live/<base>: IoT Open passes live/… on to subscribers without keeping it
 var liveUntil = 0; // 'auto': positions are sent until then (a minute after the latest ask)
 var liveEmpty = false; // the empty list was sent after the room emptied
+var lastObjects = []; // the latest positions from live tracking
+var lastTrack = 0; // when they came (device time)
+var lastLiveSent = 0; // when positions were last sent on live/…
 var subscribedLive = false;
 var LIVE_MODES = ['auto', 'on', 'off'];
 
@@ -115,9 +118,22 @@ function publishLive(objects) {
     if (c >= 0 && c <= CONFIG.COLS && r >= 0 && r <= CONFIG.ROWS) p.push([Math.round(c * 100) / 100, Math.round(r * 100) / 100]);
   }
   MQTT.publish(clientId + '/' + liveTopic + '/positions', JSON.stringify({ value: p.length, timestamp: now(), msg: JSON.stringify({ v: 1, p: p }) }), 0, false);
+  lastLiveSent = now();
+}
+
+/** The positions now: the latest ones while tracking goes on, else none (the radar is quiet in an empty room). */
+function current() {
+  return now() - lastTrack <= 3 ? lastObjects : [];
+}
+
+/** While streaming in an empty room, an empty list every 5 s: the dashboard then knows the sensor is there. */
+function liveHeartbeat() {
+  if (streaming() && now() - lastLiveSent >= 5) publishLive(current());
 }
 
 function onTrack(objects, ts) {
+  lastObjects = objects || [];
+  lastTrack = now();
   if (streaming()) {
     publishLive(objects);
     liveEmpty = false;
@@ -444,6 +460,8 @@ function onDeviceEvent() {
 /** Someone wants the positions ('auto'): send them for a minute from now. */
 function onWant() {
   if (CONFIG.LIVE === 'auto') liveUntil = now() + 60;
+  // answer at once, also when no one is there
+  if (streaming()) publishLive(current());
 }
 
 function onConnect() {
@@ -469,6 +487,7 @@ function schedule() {
   timers.cells = Timer.set(CONFIG.PERIOD_S * 1000, true, publishCells);
   // the configuration revision is a local lookup: cheap enough to check often
   timers.config = Timer.set(10000, true, checkConfig);
+  timers.live = Timer.set(1000, true, liveHeartbeat);
 }
 
 function start() {
