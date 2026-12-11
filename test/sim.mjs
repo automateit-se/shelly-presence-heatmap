@@ -142,6 +142,14 @@ export function device({ prefix = '9999/obj/shelly/presence', connected = true, 
     shapes() {
       return sent.filter((m) => m.topic.endsWith('/shape'));
     },
+    /** The dashboard asks for live positions. */
+    want() {
+      const t = `${prefix.split('/')[0]}/live/${prefix.split('/').slice(1).join('/')}/want`;
+      subs[t]?.(t, '{"value":1}');
+    },
+    lives() {
+      return sent.filter((m) => m.topic.includes('/live/'));
+    },
     /** IoT Open's event that a device changed. */
     deviceEvent() {
       subs['9999/evt/devicex/updated']?.('9999/evt/devicex/updated', '{}');

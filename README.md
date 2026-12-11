@@ -22,6 +22,11 @@ two messages. This script is a simple way to try it.
   (`config_changed`); the script then reads the zones and sends the shape only if it differs from the one last sent.
   IoT Open keeps the latest message, so nothing is sent while nothing changes; a shape that could not be sent (MQTT
   down) is sent when MQTT is back.
+- **Live** (on request by default): sends everyone's position in real time on `live/<base>/positions` (`<base>` is
+  the prefix after the client id), about once a second, and an empty list when the room empties. IoT Open passes
+  `live/…` on to the subscribers without keeping it (no log, no latest value), so the positions are never stored. With
+  `heatmap.live` `auto` the dashboard's *● Live* asks on `live/<base>/want` and the script sends for a minute after each
+  ask; `on` sends all the time; `off` never (e.g. where positions in real time are not wanted).
 - With an API key, makes its own device and two functions in IoT Open the first time, and takes its settings (how
   often it publishes, among others) from the device's metadata: change them there and the script follows at once.
 
@@ -118,6 +123,7 @@ their topics, so a function removed in IoT Open is made again at the next start.
 | `heatmap.period_s` | `PERIOD_S` | 300 | how often the sums are published (seconds) |
 | `heatmap.max_gap_s` | `MAX_GAP_S` | 5 | the longest time one position counts |
 | `heatmap.x_min` | `X_MIN` | -8 | the grid's left edge in cells from the sensor |
+| `heatmap.live` | `LIVE` | auto | positions in real time on `live/…`: `auto` (on request), `on` (always) or `off` (never) |
 | `heatmap.flip_x` | `FLIP_X` | true | mirror x: the sensor counts x the other way than the Shelly app draws it, so this makes the map and its zones look like the app (`true` or `false`) |
 | `heatmap.debug` | `DEBUG` | false | a log line per publish (`true` or `false`) |
 | | `LIVE_TRACK_S` | 50 | how often live tracking is asked to keep going |
