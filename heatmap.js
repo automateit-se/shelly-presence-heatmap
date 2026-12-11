@@ -23,6 +23,7 @@ var CONFIG = {
   X_MIN: -8, // the leftmost grid line, in cells from the sensor (-8 = 4 m to the left)
   FLIP_X: true, // the sensor counts x the other way than its app draws it: mirror, so the map looks like the app
   LIVE: 'auto', // positions in real time on live/…: 'auto' on request (a minute per ask), 'on' always, 'off' never
+  TRAIL_S: 15, // how long the dashboard keeps a live position as a fading dot (1-600 s)
   DEBUG: false,
 };
 
@@ -56,7 +57,7 @@ var subscribedLive = false;
 var LIVE_MODES = ['auto', 'on', 'off'];
 
 // device metadata -> setting
-var META = { 'heatmap.period_s': 'PERIOD_S', 'heatmap.max_gap_s': 'MAX_GAP_S', 'heatmap.x_min': 'X_MIN', 'heatmap.flip_x': 'FLIP_X', 'heatmap.live': 'LIVE', 'heatmap.debug': 'DEBUG' };
+var META = { 'heatmap.period_s': 'PERIOD_S', 'heatmap.max_gap_s': 'MAX_GAP_S', 'heatmap.x_min': 'X_MIN', 'heatmap.flip_x': 'FLIP_X', 'heatmap.live': 'LIVE', 'heatmap.trail_s': 'TRAIL_S', 'heatmap.debug': 'DEBUG' };
 
 // Shelly's script engine lacks some of JavaScript's built-ins (encodeURIComponent, isFinite …): these few helpers
 // use only what it has.
@@ -223,6 +224,7 @@ function publishShape() {
     if (liveTopic) {
       o.live = liveTopic;
       o.live_mode = CONFIG.LIVE;
+      o.trail_s = Math.min(600, Math.max(1, Math.round(CONFIG.TRAIL_S)));
     }
     var shape = JSON.stringify(o);
     if (shape !== lastShape || shapeDue) {

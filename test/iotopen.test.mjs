@@ -19,6 +19,7 @@ test('the first time: makes its device with the settings, and the two functions'
     'heatmap.x_min': '-8',
     'heatmap.flip_x': 'true',
     'heatmap.live': 'auto',
+    'heatmap.trail_s': '15',
     'heatmap.debug': 'false',
     name: 'Värmekarta Testrum',
     'heatmap.source': 'presence-test01',
@@ -63,7 +64,7 @@ test('a setting changed in IoT Open: read on the event, applied, kept in the KVS
   assert.equal(gets(cloud, '/devicex/77/'), reads);
   d.advance(1);
   assert.equal(gets(cloud, '/devicex/77/'), reads + 1);
-  assert.deepEqual(JSON.parse(d.kv.heatmap), { PERIOD_S: 60, MAX_GAP_S: 5, X_MIN: -8, FLIP_X: true, LIVE: 'auto', DEBUG: false });
+  assert.deepEqual(JSON.parse(d.kv.heatmap), { PERIOD_S: 60, MAX_GAP_S: 5, X_MIN: -8, FLIP_X: true, LIVE: 'auto', TRAIL_S: 15, DEBUG: false });
   // the sums now every minute
   d.track([{ x: 0, y: 1 }]);
   d.advance(2);

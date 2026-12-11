@@ -69,7 +69,11 @@ test('the shape tells the dashboard the live topic and mode; a change of mode in
   const cloud = iotOpen();
   const d = device({ store, cloud });
   let s = JSON.parse(d.shapes()[0].payload.msg);
-  assert.deepEqual([s.live, s.live_mode], ['live/obj/shelly/presence', 'auto']);
+  assert.deepEqual([s.live, s.live_mode, s.trail_s], ['live/obj/shelly/presence', 'auto', 15]);
+  cloud.devices[0].meta['heatmap.trail_s'] = '60';
+  d.deviceEvent();
+  d.advance(4);
+  assert.equal(JSON.parse(d.shapes().at(-1).payload.msg).trail_s, 60);
   cloud.devices[0].meta['heatmap.live'] = 'off';
   d.deviceEvent();
   d.advance(4);

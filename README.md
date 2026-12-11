@@ -126,6 +126,7 @@ their topics, so a function removed in IoT Open is made again at the next start.
 | `heatmap.max_gap_s` | `MAX_GAP_S` | 5 | the longest time one position counts |
 | `heatmap.x_min` | `X_MIN` | -8 | the grid's left edge in cells from the sensor |
 | `heatmap.live` | `LIVE` | auto | positions in real time on `live/…`: `auto` (on request), `on` (always) or `off` (never) |
+| `heatmap.trail_s` | `TRAIL_S` | 15 | how long the dashboard's *● Live* keeps a position as a fading dot (seconds, at most 600); the widget can override it |
 | `heatmap.flip_x` | `FLIP_X` | true | mirror x: the sensor counts x the other way than the Shelly app draws it, so this makes the map and its zones look like the app (`true` or `false`) |
 | `heatmap.debug` | `DEBUG` | false | a log line per publish (`true` or `false`) |
 | | `LIVE_TRACK_S` | 50 | how often live tracking is asked to keep going |
