@@ -23,7 +23,9 @@ two messages. This script is a simple way to try it.
   IoT Open keeps the latest message, so nothing is sent while nothing changes; a shape that could not be sent (MQTT
   down) is sent when MQTT is back.
 - **Live** (on request by default): sends everyone's position in real time on `live/<base>/positions` (`<base>` is
-  the prefix after the client id), about once a second, and an empty list when the room empties. IoT Open passes
+  the prefix after the client id), about once a second, and an empty list when the room empties. It answers an ask
+  at once (with an empty list if no one is there: the radar is quiet in an empty room), and sends an empty list every
+  5 s while the room stays empty, so the dashboard can tell an empty room from a sensor that does not answer. IoT Open passes
   `live/…` on to the subscribers without keeping it (no log, no latest value), so the positions are never stored. With
   `heatmap.live` `auto` the dashboard's *● Live* asks on `live/<base>/want` and the script sends for a minute after each
   ask; `on` sends all the time; `off` never (e.g. where positions in real time are not wanted).
@@ -124,6 +126,7 @@ their topics, so a function removed in IoT Open is made again at the next start.
 | `heatmap.max_gap_s` | `MAX_GAP_S` | 5 | the longest time one position counts |
 | `heatmap.x_min` | `X_MIN` | -8 | the grid's left edge in cells from the sensor |
 | `heatmap.live` | `LIVE` | auto | positions in real time on `live/…`: `auto` (on request), `on` (always) or `off` (never) |
+| `heatmap.trail_s` | `TRAIL_S` | 15 | how long the dashboard's *● Live* keeps the trail of a person as a fading line (seconds, at most 600); the widget can override it |
 | `heatmap.flip_x` | `FLIP_X` | true | mirror x: the sensor counts x the other way than the Shelly app draws it, so this makes the map and its zones look like the app (`true` or `false`) |
 | `heatmap.debug` | `DEBUG` | false | a log line per publish (`true` or `false`) |
 | | `LIVE_TRACK_S` | 50 | how often live tracking is asked to keep going |

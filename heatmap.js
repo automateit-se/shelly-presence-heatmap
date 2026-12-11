@@ -23,6 +23,7 @@ var CONFIG = {
   X_MIN: -8, // the leftmost grid line, in cells from the sensor (-8 = 4 m to the left)
   FLIP_X: true, // the sensor counts x the other way than its app draws it: mirror, so the map looks like the app
   LIVE: 'auto', // positions in real time on live/…: 'auto' on request (a minute per ask), 'on' always, 'off' never
+  TRAIL_S: 15, // how long the dashboard keeps the live trail as a fading line (1-600 s)
   DEBUG: false,
 };
 
@@ -49,11 +50,14 @@ var lastRev = -1; // the device's configuration revision (sys cfg_rev) when the 
 var liveTopic = ''; // live/<base>: IoT Open passes live/… on to subscribers without keeping it
 var liveUntil = 0; // 'auto': positions are sent until then (a minute after the latest ask)
 var liveEmpty = false; // the empty list was sent after the room emptied
+var lastObjects = []; // the latest positions from live tracking
+var lastTrack = 0; // when they came (device time)
+var lastLiveSent = 0; // when positions were last sent on live/…
 var subscribedLive = false;
 var LIVE_MODES = ['auto', 'on', 'off'];
 
 // device metadata -> setting
-var META = { 'heatmap.period_s': 'PERIOD_S', 'heatmap.max_gap_s': 'MAX_GAP_S', 'heatmap.x_min': 'X_MIN', 'heatmap.flip_x': 'FLIP_X', 'heatmap.live': 'LIVE', 'heatmap.debug': 'DEBUG' };
+var META = { 'heatmap.period_s': 'PERIOD_S', 'heatmap.max_gap_s': 'MAX_GAP_S', 'heatmap.x_min': 'X_MIN', 'heatmap.flip_x': 'FLIP_X', 'heatmap.live': 'LIVE', 'heatmap.trail_s': 'TRAIL_S', 'heatmap.debug': 'DEBUG' };
 
 // Shelly's script engine lacks some of JavaScript's built-ins (encodeURIComponent, isFinite …): these few helpers
 // use only what it has.
@@ -115,9 +119,22 @@ function publishLive(objects) {
     if (c >= 0 && c <= CONFIG.COLS && r >= 0 && r <= CONFIG.ROWS) p.push([Math.round(c * 100) / 100, Math.round(r * 100) / 100]);
   }
   MQTT.publish(clientId + '/' + liveTopic + '/positions', JSON.stringify({ value: p.length, timestamp: now(), msg: JSON.stringify({ v: 1, p: p }) }), 0, false);
+  lastLiveSent = now();
+}
+
+/** The positions now: the latest ones while tracking goes on, else none (the radar is quiet in an empty room). */
+function current() {
+  return now() - lastTrack <= 3 ? lastObjects : [];
+}
+
+/** While streaming in an empty room, an empty list every 5 s: the dashboard then knows the sensor is there. */
+function liveHeartbeat() {
+  if (streaming() && now() - lastLiveSent >= 5) publishLive(current());
 }
 
 function onTrack(objects, ts) {
+  lastObjects = objects || [];
+  lastTrack = now();
   if (streaming()) {
     publishLive(objects);
     liveEmpty = false;
@@ -207,6 +224,7 @@ function publishShape() {
     if (liveTopic) {
       o.live = liveTopic;
       o.live_mode = CONFIG.LIVE;
+      o.trail_s = Math.min(600, Math.max(1, Math.round(CONFIG.TRAIL_S)));
     }
     var shape = JSON.stringify(o);
     if (shape !== lastShape || shapeDue) {
@@ -444,6 +462,8 @@ function onDeviceEvent() {
 /** Someone wants the positions ('auto'): send them for a minute from now. */
 function onWant() {
   if (CONFIG.LIVE === 'auto') liveUntil = now() + 60;
+  // answer at once, also when no one is there
+  if (streaming()) publishLive(current());
 }
 
 function onConnect() {
@@ -469,6 +489,7 @@ function schedule() {
   timers.cells = Timer.set(CONFIG.PERIOD_S * 1000, true, publishCells);
   // the configuration revision is a local lookup: cheap enough to check often
   timers.config = Timer.set(10000, true, checkConfig);
+  timers.live = Timer.set(1000, true, liveHeartbeat);
 }
 
 function start() {
