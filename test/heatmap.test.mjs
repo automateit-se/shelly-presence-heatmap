@@ -209,3 +209,72 @@ test('FLIP_X off: x as the sensor counts it, for positions and zones alike', () 
   assert.deepEqual(cellsOf(last(d, 'cells')).c, { [String(2 * 16 + 8)]: 1 });
   assert.deepEqual(JSON.parse(last(d, 'shape').payload.msg).zones[0].rects, [[5, 7, 9, 11]]);
 });
+
+test('MQTT connected but not taking the sums: they are kept for the next period', () => {
+  const d = device();
+  d.track([{ x: 0, y: 1 }]);
+  d.advance(2);
+  d.track([{ x: 0, y: 1 }]);
+  d.refuse = true;
+  d.advance(300);
+  assert.equal(d.sent.filter((m) => m.topic.endsWith('/cells')).length, 0);
+  d.refuse = false;
+  d.advance(300);
+  assert.equal(last(d, 'cells').payload.value, 2);
+});
+
+test('a shape MQTT does not take is sent again on reconnect', () => {
+  const d = device({ zones: { 200: { name: 'A', area: [[0, 0, 1, 1]] } } });
+  const before = d.shapes().length;
+  d.refuse = true;
+  d.zones[200] = { name: 'B', area: [[0, 0, 1, 1]] };
+  d.configChanged();
+  d.refuse = false;
+  assert.equal(d.shapes().length, before);
+  d.reconnect();
+  assert.equal(JSON.parse(d.shapes().at(-1).payload.msg).zones[0].name, 'B');
+});
+
+test('short visits: what rounding leaves is carried over, so the cells always add up to the total', () => {
+  const d = device();
+  const sum = (m) => Object.values(cellsOf(m).c).reduce((a, b) => a + b, 0);
+  const visit = () => {
+    d.track([{ x: 0, y: 1 }]);
+    d.advance(0.25);
+    d.track([{ x: 0, y: 3 }]);
+    d.advance(0.25);
+    d.track([{ x: 0, y: 1 }]);
+    d.noTrack();
+  };
+  visit(); // 0.25 s in each of two cells
+  d.advance(300);
+  assert.equal(last(d, 'cells').payload.value, sum(last(d, 'cells')));
+  assert.equal(last(d, 'cells').payload.value, 0);
+  visit(); // now 0.5 s in each: counted
+  d.advance(300);
+  assert.equal(last(d, 'cells').payload.value, 2);
+  assert.equal(sum(last(d, 'cells')), 2);
+});
+
+test('an object without a usable position is not counted', () => {
+  const d = device();
+  d.track([{ x: 0, y: 1 }]);
+  d.advance(1);
+  d.track([{ y: 1 }, { x: 'a', y: 1 }, { x: 0, y: 1 }]);
+  d.advance(300);
+  assert.deepEqual(Object.keys(cellsOf(last(d, 'cells')).c), [String(2 * 16 + 8)]);
+  assert.equal(last(d, 'cells').payload.value, 1);
+});
+
+test('settings outside their range, or not whole where they must be, are refused', () => {
+  const d = device({ kvs: JSON.stringify({ PERIOD_S: 1, COLS: 16.5, ROWS: 500, CELL_M: 0.01, X_MIN: -6 }) });
+  d.track([{ x: 0, y: 1 }]);
+  d.advance(1);
+  d.track([{ x: 0, y: 1 }]);
+  d.advance(297);
+  assert.equal(d.sent.filter((m) => m.topic.endsWith('/cells')).length, 0); // PERIOD_S 1 refused: still 300 s
+  d.advance(2);
+  assert.deepEqual(cellsOf(last(d, 'cells')).g, [16, 16]);
+  // X_MIN -6 is allowed: the sensor's column moves 2 to the left
+  assert.deepEqual(Object.keys(cellsOf(last(d, 'cells')).c), [String(2 * 16 + 6)]);
+});

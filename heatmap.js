@@ -27,8 +27,7 @@ var CONFIG = {
   DEBUG: false,
 };
 
-var cells = {}; // index -> seconds
-var total = 0;
+var cells = {}; // index -> seconds (what was left after rounding at the last publish is carried over)
 var outside = 0; // positions outside the grid since the last publish
 var lastTs = 0; // time of the previous position, 0 = none (no one in the room)
 var prefix = '';
@@ -40,6 +39,8 @@ var iid = 0; // installation
 var devId = 0; // the script's device in IoT Open (KVS "heatmap_device")
 var timers = {};
 var refreshing = false;
+var refreshAgain = false; // IoT Open changed while it was being read: read again when done
+var pendingSince = 0; // when the oldest device event still waiting came
 var subscribed = false;
 var pending = null;
 var lastShape = ''; // the shape last published (JSON); a new one is published only when it differs
@@ -47,7 +48,7 @@ var shapeDue = false; // a shape is waiting for MQTT
 var readingShape = false;
 var shapeAgain = false; // a change came while the zones were being read
 var lastRev = -1; // the device's configuration revision (sys cfg_rev) when the zones were last read
-var liveTopic = ''; // live/<base>: IoT Open passes live/… on to subscribers without keeping it
+var liveTopic = ''; // live/<base> without a leading obj/: IoT Open passes live/… on to subscribers without keeping it
 var liveUntil = 0; // 'auto': positions are sent until then (a minute after the latest ask)
 var liveEmpty = false; // the empty list was sent after the room emptied
 var lastObjects = []; // the latest positions from live tracking
@@ -55,6 +56,19 @@ var lastTrack = 0; // when they came (device time)
 var lastLiveSent = 0; // when positions were last sent on live/…
 var subscribedLive = false;
 var LIVE_MODES = ['auto', 'on', 'off'];
+
+// allowed range of each number setting, and whether it must be a whole number
+var LIMITS = {
+  PERIOD_S: [10, 86400, true],
+  MAX_GAP_S: [0.1, 60, false],
+  LIVE_TRACK_S: [5, 600, true],
+  COLS: [1, 64, true],
+  ROWS: [1, 64, true],
+  CELL_M: [0.1, 5, false],
+  X_MIN: [-64, 64, true],
+  TRAIL_S: [1, 600, true],
+};
+var EVENT_WAIT_MAX_S = 30; // device events that keep coming delay reading IoT Open again at most this long
 
 // device metadata -> setting
 var META = { 'heatmap.period_s': 'PERIOD_S', 'heatmap.max_gap_s': 'MAX_GAP_S', 'heatmap.x_min': 'X_MIN', 'heatmap.flip_x': 'FLIP_X', 'heatmap.live': 'LIVE', 'heatmap.trail_s': 'TRAIL_S', 'heatmap.debug': 'DEBUG' };
@@ -97,6 +111,7 @@ function now() {
 
 /** The cell index of a position in metres (x across, y away from the sensor), or -1 outside the grid. */
 function cellOf(x, y) {
+  if (!finite(x) || !finite(y)) return -1; // an object without a usable position
   var c = Math.floor((CONFIG.FLIP_X ? -x : x) / CONFIG.CELL_M) - CONFIG.X_MIN;
   var r = Math.floor(y / CONFIG.CELL_M);
   if (c < 0 || c >= CONFIG.COLS || r < 0 || r >= CONFIG.ROWS) return -1;
@@ -114,6 +129,7 @@ function publishLive(objects) {
   if (!prefix || !MQTT.isConnected()) return;
   var p = [];
   for (var i = 0; objects && i < objects.length; i++) {
+    if (!finite(objects[i].x) || !finite(objects[i].y)) continue;
     var c = (CONFIG.FLIP_X ? -objects[i].x : objects[i].x) / CONFIG.CELL_M - CONFIG.X_MIN;
     var r = objects[i].y / CONFIG.CELL_M;
     if (c >= 0 && c <= CONFIG.COLS && r >= 0 && r <= CONFIG.ROWS) p.push([Math.round(c * 100) / 100, Math.round(r * 100) / 100]);
@@ -152,29 +168,44 @@ function onTrack(objects, ts) {
       continue;
     }
     cells[k] = (cells[k] || 0) + dt;
-    total += dt;
   }
 }
 
+/** True when MQTT took the message (queued it); false when it is not connected or refused it. */
 function publish(sub, value, msg) {
   if (!prefix || !MQTT.isConnected()) return false;
-  MQTT.publish(prefix + '/' + sub, JSON.stringify({ value: value, timestamp: now(), msg: msg }), 1, false);
-  return true;
+  return MQTT.publish(prefix + '/' + sub, JSON.stringify({ value: value, timestamp: now(), msg: msg }), 1, false) !== false;
 }
 
-/** The sums since the last time; kept for the next period while MQTT is not connected. */
+/**
+ * The sums since the last time, in whole seconds; kept for the next period while MQTT does not take them. What
+ * rounding leaves of a cell (e.g. two short visits of 0.25 s) is carried over, so the cells always add up to the
+ * total and short visits are counted once they add up.
+ */
 function publishCells() {
   var c = {};
+  var rest = {};
+  var sum = 0;
   var keys = Object.keys(cells);
   for (var i = 0; i < keys.length; i++) {
     var s = Math.round(cells[keys[i]]);
-    if (s > 0) c[keys[i]] = s;
+    if (s > 0) {
+      c[keys[i]] = s;
+      sum += s;
+    }
+    var left = cells[keys[i]] - (s > 0 ? s : 0); // below 0 when rounded up: taken off the next time
+    if (left > 0.001 || left < -0.001) rest[keys[i]] = left;
   }
-  if (!publish('cells', Math.round(total), JSON.stringify({ v: 1, g: [CONFIG.COLS, CONFIG.ROWS], c: c }))) return;
-  log('cells ' + Math.round(total) + ' s, ' + keys.length + ' cells' + (outside ? ', ' + outside + ' positions outside the grid' : ''));
-  cells = {};
-  total = 0;
+  if (!publish('cells', sum, JSON.stringify({ v: 1, g: [CONFIG.COLS, CONFIG.ROWS], c: c }))) return false;
+  log('cells ' + sum + ' s, ' + keys.length + ' cells' + (outside ? ', ' + outside + ' positions outside the grid' : ''));
+  cells = rest;
   outside = 0;
+  return true;
+}
+
+/** The grid's geometry: a cell index only means the same place while this stays the same. */
+function geometry() {
+  return CONFIG.COLS + ',' + CONFIG.ROWS + ',' + CONFIG.CELL_M + ',' + CONFIG.X_MIN + ',' + CONFIG.FLIP_X;
 }
 
 function hex(rgb) {
@@ -268,13 +299,15 @@ function setValue(k, v) {
     if (LIVE_MODES.indexOf(v) < 0) return false;
   } else if (typeof cur === 'number') {
     v = num(v);
-    if (!finite(v) || (k !== 'X_MIN' && v <= 0)) return false;
+    var lim = LIMITS[k];
+    if (!finite(v) || (lim && (v < lim[0] || v > lim[1] || (lim[2] && v !== Math.floor(v))))) return false;
+    if (!lim && v <= 0) return false;
   } else return false;
   CONFIG[k] = v;
   return true;
 }
 
-/** Settings from the device's KVS (key "heatmap"): known keys, of the right type, numbers above 0. */
+/** Settings from the device's KVS (key "heatmap"): known keys, of the right type, numbers within LIMITS. */
 function applyKvs(o) {
   if (typeof o === 'string') {
     try {
@@ -356,20 +389,47 @@ function settingsMeta() {
 function applyMeta(meta) {
   var changed = false;
   var ks = Object.keys(META);
+  var geom = geometry();
+  var old = {};
+  var all = Object.keys(CONFIG);
+  for (var a = 0; a < all.length; a++) old[all[a]] = CONFIG[all[a]];
   for (var i = 0; meta && i < ks.length; i++) {
     var k = META[ks[i]];
     var before = CONFIG[k];
     if (meta[ks[i]] !== undefined && setValue(k, meta[ks[i]]) && CONFIG[k] !== before) changed = true;
   }
+  if (changed && geometry() !== geom) endPeriod(old);
   if (changed) {
+    // every setting, so one set only in the KVS (e.g. the grid's size) is kept for the next start
     var o = {};
-    for (var j = 0; j < ks.length; j++) o[META[ks[j]]] = CONFIG[META[ks[j]]];
+    for (var j = 0; j < all.length; j++) o[all[j]] = CONFIG[all[j]];
     kvsSet('heatmap', JSON.stringify(o));
     log('settings from IoT Open: every ' + CONFIG.PERIOD_S + ' s');
     schedule();
     publishShape(); // the grid's edge or mirroring may have changed
   }
   return changed;
+}
+
+/**
+ * The grid changed (e.g. mirrored): the cells counted so far are indexes in the old grid, so they are published
+ * with it now and the new period starts from zero. If MQTT does not take them they are dropped: a period must not
+ * mix two grids.
+ */
+function endPeriod(old) {
+  lastTs = 0;
+  if (!Object.keys(cells).length) return;
+  var keep = {};
+  var all = Object.keys(CONFIG);
+  for (var i = 0; i < all.length; i++) {
+    keep[all[i]] = CONFIG[all[i]];
+    CONFIG[all[i]] = old[all[i]];
+  }
+  var sent = publishCells();
+  for (var j = 0; j < all.length; j++) CONFIG[all[j]] = keep[all[j]];
+  if (!sent) print('heatmap: the grid changed while MQTT was down: the sums so far are dropped');
+  cells = {}; // also what rounding left: it belongs to the old grid
+  outside = 0;
 }
 
 /** The two functions, made when missing (found by topic). */
@@ -422,11 +482,19 @@ function findDevice(done) {
 
 /** Reads the settings from IoT Open (making the device and functions the first time). */
 function refresh() {
-  if (!key || !clientId || refreshing) return;
+  if (!key || !clientId) return;
+  if (refreshing) {
+    refreshAgain = true;
+    return;
+  }
   refreshing = true;
   function end(why) {
     refreshing = false;
     if (why) print('heatmap: IoT Open: ' + why + ', the settings from before are used');
+    if (refreshAgain) {
+      refreshAgain = false;
+      refresh();
+    }
   }
   function withInstallation() {
     findDevice(function (d, why) {
@@ -450,9 +518,15 @@ function refresh() {
   });
 }
 
-/** IoT Open says a device changed (any device, nothing more): read ours again, once the changes settle. */
+/**
+ * IoT Open says a device changed (any device, nothing more): read ours again, once the changes settle (3 s without
+ * a new event), but at most EVENT_WAIT_MAX_S after the first one, so events that keep coming cannot put it off.
+ */
 function onDeviceEvent() {
-  if (pending !== null) Timer.clear(pending);
+  if (pending !== null) {
+    if (now() - pendingSince >= EVENT_WAIT_MAX_S) return; // the timer set before runs soon
+    Timer.clear(pending);
+  } else pendingSince = now();
   pending = Timer.set(3000, false, function () {
     pending = null;
     refresh();
@@ -498,7 +572,7 @@ function start() {
   var cut = prefix.indexOf('/');
   clientId = cut > 0 ? prefix.slice(0, cut) : '';
   base = cut > 0 ? prefix.slice(cut + 1) : '';
-  liveTopic = base ? 'live/' + base : '';
+  liveTopic = base ? 'live/' + (base.indexOf('obj/') === 0 ? base.slice(4) : base) : '';
   if (!prefix) print('heatmap: set an MQTT prefix (Settings → MQTT), e.g. <client id>/obj/shelly/presence');
   Shelly.addEventHandler(function (e) {
     if (!e || !e.info) return;
@@ -509,6 +583,9 @@ function start() {
     if (e.info.event === 'track') onTrack(e.info.object, e.info.ts || now());
     else if (e.info.event === 'no_track') {
       lastTs = 0;
+      // the room is empty: an ask right after must not get the positions from before
+      lastObjects = [];
+      lastTrack = 0;
       // the room is empty: say so once, so the dots go
       if (streaming() && !liveEmpty) {
         publishLive([]);
