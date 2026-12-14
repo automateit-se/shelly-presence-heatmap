@@ -14,7 +14,7 @@ test('auto: positions only after an ask, for a minute, on live/… and never in 
   assert.deepEqual(pos(d.lives()[0]), [[7.6, 2.4]]);
   d.track([{ x: 0.2, y: 1.2 }, { x: -1, y: 3 }]);
   const m = d.lives()[1];
-  assert.equal(m.topic, '9999/live/obj/shelly/presence/positions');
+  assert.equal(m.topic, '9999/live/shelly/presence/positions');
   assert.equal(m.qos, 0);
   assert.equal(m.retain, false);
   // grid units, mirrored like the cells: x 0.2 → column 7.6, y 1.2 → row 2.4; x -1 → column 10
@@ -69,7 +69,7 @@ test('the shape tells the dashboard the live topic and mode; a change of mode in
   const cloud = iotOpen();
   const d = device({ store, cloud });
   let s = JSON.parse(d.shapes()[0].payload.msg);
-  assert.deepEqual([s.live, s.live_mode, s.trail_s], ['live/obj/shelly/presence', 'auto', 15]);
+  assert.deepEqual([s.live, s.live_mode, s.trail_s], ['live/shelly/presence', 'auto', 15]);
   cloud.devices[0].meta['heatmap.trail_s'] = '60';
   d.deviceEvent();
   d.advance(4);
@@ -138,4 +138,16 @@ test('an ask right after the room empties gets no positions from before', () => 
   d.advance(1);
   d.want();
   assert.deepEqual(pos(d.lives().at(-1)), []);
+});
+
+test('the live topic drops a leading obj/ from the prefix and keeps any other prefix as it is', () => {
+  const d = device({ prefix: '9999/obj/sensor/presence-a1' });
+  d.want();
+  d.track([{ x: 0, y: 1 }]);
+  assert.equal(d.lives().at(-1).topic, '9999/live/sensor/presence-a1/positions');
+  assert.equal(JSON.parse(d.shapes()[0].payload.msg).live, 'live/sensor/presence-a1');
+  const plain = device({ prefix: '9999/shelly/presence' });
+  plain.want();
+  plain.track([{ x: 0, y: 1 }]);
+  assert.equal(plain.lives().at(-1).topic, '9999/live/shelly/presence/positions');
 });

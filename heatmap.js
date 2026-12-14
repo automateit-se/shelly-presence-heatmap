@@ -48,7 +48,7 @@ var shapeDue = false; // a shape is waiting for MQTT
 var readingShape = false;
 var shapeAgain = false; // a change came while the zones were being read
 var lastRev = -1; // the device's configuration revision (sys cfg_rev) when the zones were last read
-var liveTopic = ''; // live/<base>: IoT Open passes live/… on to subscribers without keeping it
+var liveTopic = ''; // live/<base> without a leading obj/: IoT Open passes live/… on to subscribers without keeping it
 var liveUntil = 0; // 'auto': positions are sent until then (a minute after the latest ask)
 var liveEmpty = false; // the empty list was sent after the room emptied
 var lastObjects = []; // the latest positions from live tracking
@@ -572,7 +572,7 @@ function start() {
   var cut = prefix.indexOf('/');
   clientId = cut > 0 ? prefix.slice(0, cut) : '';
   base = cut > 0 ? prefix.slice(cut + 1) : '';
-  liveTopic = base ? 'live/' + base : '';
+  liveTopic = base ? 'live/' + (base.indexOf('obj/') === 0 ? base.slice(4) : base) : '';
   if (!prefix) print('heatmap: set an MQTT prefix (Settings → MQTT), e.g. <client id>/obj/shelly/presence');
   Shelly.addEventHandler(function (e) {
     if (!e || !e.info) return;

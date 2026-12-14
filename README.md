@@ -22,12 +22,12 @@ two messages. This script is a simple way to try it.
   (`config_changed`); the script then reads the zones and sends the shape only if it differs from the one last sent.
   IoT Open keeps the latest message, so nothing is sent while nothing changes; a shape that could not be sent (MQTT
   down) is sent when MQTT is back.
-- **Live** (on request by default): sends everyone's position in real time on `live/<base>/positions` (`<base>` is
-  the prefix after the client id), about once a second, and an empty list when the room empties. It answers an ask
+- **Live** (on request by default): sends everyone's position in real time on `<client id>/live/<base>/positions` (`<base>` is
+  the prefix after the client id, without a leading `obj/`: `1234/obj/shelly/presence` gives `1234/live/shelly/presence`), about once a second, and an empty list when the room empties. It answers an ask
   at once (with an empty list if no one is there: the radar is quiet in an empty room), and sends an empty list every
   5 s while the room stays empty, so the dashboard can tell an empty room from a sensor that does not answer. IoT Open passes
   `live/…` on to the subscribers without keeping it (no log, no latest value), so the positions are never stored. With
-  `heatmap.live` `auto` the dashboard's *● Live* asks on `live/<base>/want` and the script sends for a minute after each
+  `heatmap.live` `auto` the dashboard's *● Live* asks on `<client id>/live/<base>/want` and the script sends for a minute after each
   ask; `on` sends all the time; `off` never (e.g. where positions in real time are not wanted).
 - With an API key, makes its own device and two functions in IoT Open the first time, and takes its settings (how
   often it publishes, among others) from the device's metadata: change them there and the script follows at once.

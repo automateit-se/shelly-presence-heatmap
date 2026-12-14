@@ -157,7 +157,7 @@ export function device({ prefix = '9999/obj/shelly/presence', connected = true, 
     },
     /** The dashboard asks for live positions. */
     want() {
-      const t = `${prefix.split('/')[0]}/live/${prefix.split('/').slice(1).join('/')}/want`;
+      const t = `${prefix.split('/')[0]}/live/${prefix.split('/').slice(1).join('/').replace(/^obj\//, '')}/want`;
       subs[t]?.(t, '{"value":1}');
     },
     lives() {
