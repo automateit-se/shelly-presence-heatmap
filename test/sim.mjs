@@ -5,7 +5,11 @@ import vm from 'node:vm';
 
 /** A made-up IoT Open: one installation (id 77, client id 9999), its devices and functions. */
 export function iotOpen({ down = false } = {}) {
-  const db = { down, devices: [], functions: [], requests: [], nextId: 500 };
+  const db = { down, devices: [], functions: [], requests: [], nextId: 500, hold: false, held: [] };
+  /** With hold set, answers wait (made when asked, delivered by release()), like a slow server. */
+  db.release = () => {
+    while (db.held.length) db.held.shift()();
+  };
   db.handle = ({ method, url, headers, body }) => {
     db.requests.push(`${method} ${url.replace('https://lynx.example/api/v2', '')}`);
     if (db.down) return null;
@@ -52,7 +56,12 @@ export function device({ prefix = '9999/obj/shelly/presence', connected = true, 
     print: (s) => printed.push(String(s)),
     MQTT: {
       isConnected: () => sim.connected,
-      publish: (topic, message, qos, retain) => sent.push({ topic, payload: JSON.parse(message), qos, retain }),
+      // like the firmware: true when queued, false when MQTT does not take it (sim.refuse)
+      publish: (topic, message, qos, retain) => {
+        if (sim.refuse) return false;
+        sent.push({ topic, payload: JSON.parse(message), qos, retain });
+        return true;
+      },
       subscribe: (topic, cb) => (subs[topic] = cb),
       setConnectHandler: (cb) => (connectHandler = cb),
     },
@@ -83,7 +92,9 @@ export function device({ prefix = '9999/obj/shelly/presence', connected = true, 
         }
         if (method === 'HTTP.Request') {
           const r = cloud ? cloud.handle(params) : null;
-          return r ? cb(r, 0, '') : cb(null, -104, 'timeout');
+          const answer = () => (r ? cb(r, 0, '') : cb(null, -104, 'timeout'));
+          if (cloud && cloud.hold) return cloud.held.push(answer);
+          return answer();
         }
         if (method === 'PresenceZone.GetConfig') {
           const z = zones[params.id];
@@ -109,6 +120,8 @@ export function device({ prefix = '9999/obj/shelly/presence', connected = true, 
     calls,
     kv,
     connected,
+    /** MQTT is connected but refuses to queue messages (MQTT.publish returns false). */
+    refuse: false,
     get now() {
       return clock;
     },

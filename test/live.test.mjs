@@ -129,3 +129,13 @@ test('on: an empty list every 5 s in an empty room; off: nothing', () => {
   off.advance(30);
   assert.equal(off.lives().length, 0);
 });
+
+test('an ask right after the room empties gets no positions from before', () => {
+  const d = device();
+  d.want();
+  d.track([{ x: 0, y: 1 }]);
+  d.noTrack();
+  d.advance(1);
+  d.want();
+  assert.deepEqual(pos(d.lives().at(-1)), []);
+});
